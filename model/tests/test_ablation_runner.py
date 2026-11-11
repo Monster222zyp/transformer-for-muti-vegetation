@@ -8,6 +8,7 @@ import io
 import json
 import subprocess
 import sys
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -22,19 +23,37 @@ TEST_FOLDS = 2
 TEST_MAX_EPOCHS = 1
 TEST_MISSING_MAPE = float("nan")
 TEST_R2 = -0.25  # 合法负 R² 必须保留，不能误当作缺失值。
-TEST_CASE_COUNT = 8
+TEST_CASE_COUNT = 18
+TEST_COEFFICIENT_CASE_COUNT = 8
+TEST_BASELINE_MAPES = {"mlp": 8.0, "ridge": 9.0, "svr": 10.0, "random_forest": 11.0}
 TEST_FAILURE_EXIT_CODE = 7
+TEST_DIRECT_FORCE_MAPE = 7.0  # 用独立分数验证直接力工况进入汇总，不与系数基准并列最优。
+TEST_SWITCH_COMBINATIONS = {
+    (True, True, True), (True, False, True),
+    (False, True, True), (False, False, True), (True, True, False),
+}
+TEST_FIXED_MODEL_SWITCHES = (
+    "use_conditional_layernorm", "condition_value_on_global", "condition_relative_value_on_global",
+)
+TEST_MODERN_SWITCHES = ("use_gated_attention", "use_quest", "use_derf")
+TEST_MODERN_SPLIT_MODES = ("sample", "plant_count")
+TEST_MODERN_CASE_COUNT = 32
+TEST_PLANT_COUNTS = (1, 1, 2, 2, 3, 3, 4, 4)
+TEST_MODEL_IDS = (1, 2, 1, 3, 2, 4, 3, 4)  # 刻意让两种分组方式产生不同的公共索引。
 
 
 def _arguments(tmp_path: Path) -> list[str]:
     """创建轻量配置与假数据，返回该临时批次的 CLI 参数，不加载 HydroDataset。"""
     data = tmp_path / "dataset.jsonl"
-    data.write_text("".join(json.dumps({"sample_id": f"sample_{index}", "plants": [{}] * count}) + "\n"
-                            for index, count in enumerate((1, 1, 2, 2, 3, 3))), encoding="utf-8")
+    data.write_text("".join(
+        json.dumps({"sample_id": f"sample_{index}", "model_id": model_id, "plants": [{}] * count}) + "\n"
+        for index, (model_id, count) in enumerate(zip(TEST_MODEL_IDS, TEST_PLANT_COUNTS, strict=True))
+    ), encoding="utf-8")
     config = tmp_path / "base.yaml"
     config.write_text(yaml.safe_dump({
         "data": {"dataset_path": str(data)}, "seed": TEST_SEED,
         "training": {"max_epochs": TEST_MAX_EPOCHS},
+        "baselines": {"write_plots": False},
         "cross_validation": {"n_splits": TEST_FOLDS},
     }), encoding="utf-8")
     return ["--config", str(config), "--output-dir", str(tmp_path / "batch with spaces"), "--python", sys.executable, "--quiet"]
@@ -54,7 +73,13 @@ def _simulate_training(command: list[str], log_path: Path, quiet: bool) -> int:
     artifacts.mkdir(parents=True, exist_ok=True)
     relative = config["model"]["use_relative_value"]
     score = 5.0 + int(not config["model"]["use_rope"]) + int(not relative)
+    if not config["model"]["predict_coefficient"]:
+        score = TEST_DIRECT_FORCE_MAPE
+    estimator = config["estimator"]
+    if estimator != runner.TRANSFORMER_ESTIMATOR:
+        score = TEST_BASELINE_MAPES[estimator]
     metrics = {
+        "estimator": estimator,
         "split_mode": config["cross_validation"]["split_mode"], "final_retraining_performed": True,
         # 折指标故意与 aggregate 明显不同，验证比较表不去平均或取第一折。
         "aggregate": {"MAPE_D": score if relative else TEST_MISSING_MAPE, "R2": TEST_R2,
@@ -63,43 +88,73 @@ def _simulate_training(command: list[str], log_path: Path, quiet: bool) -> int:
     }
     (artifacts / "cv_metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
     runner.write_json(artifacts / "resolved_config.json", config)
-    (artifacts / "final_model.pt").write_bytes(b"fixture only; not a real checkpoint")
+    checkpoint_name = "final_model.pt" if estimator == runner.TRANSFORMER_ESTIMATOR else "final_model.joblib"
+    (artifacts / checkpoint_name).write_bytes(b"fixture only; not a real checkpoint")
+    if estimator != runner.TRANSFORMER_ESTIMATOR:
+        metrics["final_model_sha256"] = runner.sha256(artifacts / checkpoint_name)
+        metrics["final_model_size_bytes"] = (artifacts / checkpoint_name).stat().st_size
+        (artifacts / "cv_metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
     log_path.write_text("仅模拟训练器产物\n", encoding="utf-8")
     return 0
 
 
-def test_all_eight_configs_and_metric_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """覆盖八组合、其余模型参数一致、aggregate 指标提取、NaN 空白和负 R²。"""
+def test_all_eighteen_configs_and_metric_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """验证十个 Transformer 和八个 baseline 的配置、命令分流与统一汇总。"""
     arguments = _arguments(tmp_path)
     root = Path(arguments[arguments.index("--output-dir") + 1])
     assert runner.main([*arguments, "--dry-run"]) == 0
     plan = runner.read_json(root / runner.MANIFEST_NAME)
     assert len(plan["cases"]) == TEST_CASE_COUNT
     observed = set()
+    observed_baselines = set()
     reference = None
     for spec in plan["cases"]:
         config = yaml.safe_load((root / spec["case_id"] / runner.CONFIG_NAME).read_text(encoding="utf-8"))
-        observed.add((config["cross_validation"]["split_mode"], config["model"]["use_rope"], config["model"]["use_relative_value"]))
-        # 去掉仅允许改变的三个变量和产物路径，剩余配置必须逐项相同。
+        if spec["estimator"] == runner.TRANSFORMER_ESTIMATOR:
+            observed.add((config["cross_validation"]["split_mode"], config["model"]["use_rope"],
+                          config["model"]["use_relative_value"], config["model"]["predict_coefficient"]))
+        else:
+            observed_baselines.add((spec["split_mode"], spec["estimator"]))
+            assert spec["use_rope"] is spec["use_relative_value"] is None
+        command = runner.training_command(Path(sys.executable), root, spec)
+        if spec["estimator"] == runner.TRANSFORMER_ESTIMATOR:
+            assert command[command.index("-m") + 1] == "model.train"
+        else:
+            assert command[command.index("-m") + 1] == "model.train_baseline"
+            assert command[command.index("--estimator") + 1] == spec["estimator"]
+        # 每种划分只有一个直接力实验，该实验除 predict_coefficient 外的布尔开关全为真。
+        if not config["model"]["predict_coefficient"]:
+            assert config["model"]["use_rope"] is config["model"]["use_relative_value"] is True
+        assert all(config["model"][key] is True for key in TEST_FIXED_MODEL_SWITCHES)
+        assert all(config["model"][key] is False for key in TEST_MODERN_SWITCHES)
+        # 去掉三个实验开关、划分方式和产物路径，剩余配置必须逐项相同。
         normalized = copy.deepcopy(config)
-        for key in ("use_rope", "use_relative_value"):
+        normalized.pop("estimator")
+        for key in ("use_rope", "use_relative_value", "predict_coefficient"):
             normalized["model"].pop(key)
         normalized["cross_validation"].pop("split_mode")
         normalized["output"].pop("artifact_dir")
         reference = normalized if reference is None else reference
         assert normalized == reference
         assert not (root / spec["case_id"] / runner.ARTIFACTS_NAME).exists()
-    assert observed == {(split, rope, relative) for split in runner.SPLIT_MODES for rope in (True, False) for relative in (True, False)}
+    assert observed == {(split, *switches) for split in runner.SPLIT_MODES for switches in TEST_SWITCH_COMBINATIONS}
+    assert observed_baselines == {(split, name) for split in runner.SPLIT_MODES for name in TEST_BASELINE_MAPES}
+    assert runner.read_json(root / runner.SHARED_SPLITS_NAME) == plan["shared_splits"]
     assert all(row["status"] == "prepared" and row["MAPE_D"] == "" for row in _read_comparison(root))
     monkeypatch.setattr(runner, "execute_training", _simulate_training)
     assert runner.main(arguments) == 0
     rows = _read_comparison(root)
     assert len(rows) == TEST_CASE_COUNT and all(row["status"] == "completed" for row in rows)
+    assert sum(row["predict_coefficient"] == "False" for row in rows) == TEST_CASE_COUNT - TEST_COEFFICIENT_CASE_COUNT
+    assert sum(row["predict_coefficient"] == "True" for row in rows) == TEST_COEFFICIENT_CASE_COUNT
     assert all(float(row["R2"]) == TEST_R2 for row in rows)
     assert sum(row["MAPE_D"] == "" for row in rows) == 4
-    assert {float(row["MAPE_D"]) for row in rows if row["MAPE_D"]} == {5.0, 6.0}
+    assert {float(row["MAPE_D"]) for row in rows if row["MAPE_D"]} == {5.0, 6.0, TEST_DIRECT_FORCE_MAPE, *TEST_BASELINE_MAPES.values()}
     assert sum(row["best_MAPE_D_in_split"] == "True" for row in rows) == 2
-    # 再次执行只能跳过八个已完整完成的工况，不重复清理或训练。
+    comparison = (root / "comparison.md").read_text(encoding="utf-8")
+    assert f"# {TEST_CASE_COUNT} 工况" in comparison and "| predict_coefficient |" in comparison
+    assert (root / runner.ARTIFACTS_NAME / "comparison.csv").read_bytes() == (root / "comparison.csv").read_bytes()
+    # 再次执行只能跳过全部已完整完成的工况，不重复清理或训练。
     def unexpected(*args: object) -> int:
         pytest.fail("已完成工况不应再次启动训练")
     monkeypatch.setattr(runner, "execute_training", unexpected)
@@ -107,8 +162,54 @@ def test_all_eight_configs_and_metric_summary(tmp_path: Path, monkeypatch: pytes
     assert runner.main([*arguments, "--summarize-only"]) == 0
 
 
+def test_modern_suite_uses_all_combinations_and_shared_grouped_splits(tmp_path, monkeypatch):
+    """验证 modern 包含原有矩阵并追加七种新组合，两种划分共用同一配置集合。"""
+    arguments = _arguments(tmp_path)
+    root = Path(arguments[arguments.index("--output-dir") + 1])
+    modern_arguments = [*arguments, "--suite", "modern"]
+    assert runner.main([*modern_arguments, "--dry-run"]) == 0
+    plan = runner.read_json(root / runner.MANIFEST_NAME)
+    assert plan["suite"] == "modern"
+    splits = plan["shared_splits"]["splits"]
+    assert set(splits) == set(TEST_MODERN_SPLIT_MODES)
+    assert splits["sample"] != splits["plant_count"]
+    assert len({spec["case_id"] for spec in plan["cases"]}) == TEST_MODERN_CASE_COUNT
+    legacy_cases = runner.case_specs()
+    assert plan["cases"][:len(legacy_cases)] == legacy_cases
+
+    expected = set(product((False, True), repeat=len(TEST_MODERN_SWITCHES)))
+    for split in TEST_MODERN_SPLIT_MODES:
+        observed = set()
+        for spec in plan["cases"]:
+            if spec["split_mode"] != split:
+                continue
+            config = yaml.safe_load((root / spec["case_id"] / runner.CONFIG_NAME).read_text(encoding="utf-8"))
+            assert config["estimator"] == spec["estimator"]
+            assert config["cross_validation"]["split_mode"] == split
+            assert config["cross_validation"]["split_manifest_path"] == str(root / runner.SHARED_SPLITS_NAME)
+            if spec["estimator"] != runner.TRANSFORMER_ESTIMATOR:
+                continue
+            if not (spec["use_rope"] and spec["use_relative_value"] and spec["predict_coefficient"]):
+                continue
+            switches = tuple(config["model"][key] for key in TEST_MODERN_SWITCHES)
+            assert switches == tuple(spec.get(key, False) for key in TEST_MODERN_SWITCHES)
+            observed.add(switches)
+        assert observed == expected
+
+    # 模拟训练成功后，比较表应记录各组件并按两种划分独立标记最优值。
+    monkeypatch.setattr(runner, "execute_training", _simulate_training)
+    assert runner.main(modern_arguments) == 0
+    assert runner.main([*arguments, "--summarize-only"]) == 0
+    rows = _read_comparison(root)
+    assert len(rows) == TEST_MODERN_CASE_COUNT and all(row["status"] == "completed" for row in rows)
+    assert all({row[key] for row in rows if row["estimator"] == runner.TRANSFORMER_ESTIMATOR} == {"False", "True"}
+               for key in TEST_MODERN_SWITCHES)
+    for split in TEST_MODERN_SPLIT_MODES:
+        assert sum(row["split_mode"] == split and row["best_MAPE_D_in_split"] == "True" for row in rows) == 8
+
+
 def test_failure_continues_and_only_failed_case_retries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """一次非零退出不能阻断其他七工况；续跑只重试失败工况。"""
+    """一次非零退出不能阻断其他工况；续跑只重试失败工况。"""
     arguments = _arguments(tmp_path)
     calls = []
     def first_attempt(command: list[str], log: Path, quiet: bool) -> int:
@@ -118,7 +219,7 @@ def test_failure_continues_and_only_failed_case_retries(tmp_path: Path, monkeypa
     assert runner.main(arguments) == 1
     root = Path(arguments[arguments.index("--output-dir") + 1])
     assert len(calls) == TEST_CASE_COUNT
-    assert [row["status"] for row in _read_comparison(root)].count("completed") == 7
+    assert [row["status"] for row in _read_comparison(root)].count("completed") == TEST_CASE_COUNT - 1
     calls.clear()
     def retry(command: list[str], log: Path, quiet: bool) -> int:
         calls.append(command)
@@ -126,6 +227,91 @@ def test_failure_continues_and_only_failed_case_retries(tmp_path: Path, monkeypa
     monkeypatch.setattr(runner, "execute_training", retry)
     assert runner.main(arguments) == 0
     assert len(calls) == 1
+
+
+def test_comparison_plots_align_splits_and_preserve_negative_r2(tmp_path, monkeypatch):
+    """双向图按配置对齐两种划分，负 R² 和缺失一侧仍保持正确方向与标注。"""
+    from matplotlib.figure import Figure
+    from matplotlib.colors import to_rgba
+    original_save = Figure.savefig
+    figures = {}
+    rows = []
+    for spec in runner.case_specs():
+        if spec["case_id"] not in {
+            "sample__rope_on__relative_value_on", "plant_count__rope_on__relative_value_on",
+            "sample__baseline_ridge", "plant_count__baseline_ridge",
+        }:
+            continue
+        row = {**spec, "status": "completed"}
+        for metric, _ in runner.COMPARISON_METRICS:
+            row[metric] = 10.0 if spec["split_mode"] == "sample" else 20.0
+        row["R2"] = -0.4 if spec["split_mode"] == "sample" else -0.2
+        if spec["case_id"] == "sample__baseline_ridge":
+            row.update(dict.fromkeys((metric for metric, _ in runner.COMPARISON_METRICS), None))
+        rows.append(row)
+
+    def inspect_plot(figure, path, **kwargs):
+        """保存真实图片，同时检验左右方向、负值文字和缺失项占位。"""
+        assert len(figure.axes) == 1
+        axis = figure.axes[0]
+        widths = [patch.get_width() for patch in axis.patches]
+        assert widths[0] < 0 and all(width > 0 for width in widths[1:])
+        assert len(axis.get_yticklabels()) == 2
+        assert any(text.get_text() == "—" for text in axis.texts)
+        assert [handle.get_facecolor() for handle in axis.get_legend().legend_handles] == [
+            to_rgba(runner.COMPARISON_COLORS[split]) for split in runner.SPLIT_MODES
+        ]
+        figures[Path(path).name] = [text.get_text() for text in axis.texts]
+        return original_save(figure, path, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", inspect_plot)
+    runner.write_comparison_plots(tmp_path, rows)
+    for metric, _ in runner.COMPARISON_METRICS:
+        assert (tmp_path / "artifacts" / f"comparison_{metric}.png").stat().st_size > 1000
+    assert {"-0.4", "-0.2"} <= set(figures["comparison_R2.png.tmp"])
+
+
+def test_legacy_suite_overrides_model_switches_in_base_config(tmp_path: Path) -> None:
+    """legacy 使用矩阵规定的开关，并把实际需要的物理文件纳入批次身份。"""
+
+    arguments = _arguments(tmp_path)
+    config_path = Path(arguments[arguments.index("--config") + 1])
+    base = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    base["model"] = {key: False for key in (
+        "use_rope", "use_relative_value", "predict_coefficient", *TEST_FIXED_MODEL_SWITCHES,
+    )}
+    base["model"].update(dict.fromkeys(TEST_MODERN_SWITCHES, True))
+    config_path.write_text(yaml.safe_dump(base), encoding="utf-8")
+    assert runner.main([*arguments, "--dry-run"]) == 0
+    root = Path(arguments[arguments.index("--output-dir") + 1])
+    plan = runner.read_json(root / runner.MANIFEST_NAME)
+
+    # 物理文件由全部工况的需求决定，不能因基准 YAML 设为 false 而漏掉续跑校验。
+    assert plan["base_config"]["data"]["physics_config_path"] in plan["input_sha256"]
+    for spec in plan["cases"]:
+        config = yaml.safe_load((root / spec["case_id"] / runner.CONFIG_NAME).read_text(encoding="utf-8"))
+        assert config["model"]["predict_coefficient"] is spec["predict_coefficient"]
+        assert all(config["model"][key] is True for key in TEST_FIXED_MODEL_SWITCHES)
+        assert all(config["model"][key] is False for key in TEST_MODERN_SWITCHES)
+        if not spec["predict_coefficient"] and spec["estimator"] == runner.TRANSFORMER_ESTIMATOR:
+            assert config["model"]["use_rope"] is config["model"]["use_relative_value"] is True
+        elif spec["predict_coefficient"]:
+            assert "__predict_coefficient_off" not in spec["case_id"]
+
+
+def test_coefficient_cases_require_physical_path(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """capsys 捕获错误；含系数模式的整个批次不能沿用直接力配置中的 null 物理路径。"""
+
+    arguments = _arguments(tmp_path)
+    config_path = Path(arguments[arguments.index("--config") + 1])
+    base = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    base["model"] = {"predict_coefficient": False}
+    base["data"]["physics_config_path"] = None
+    config_path.write_text(yaml.safe_dump(base), encoding="utf-8")
+    assert runner.main([*arguments, "--dry-run"]) == 1
+    assert "physics_config_path" in capsys.readouterr().err
+    root = Path(arguments[arguments.index("--output-dir") + 1])
+    assert not (root / runner.MANIFEST_NAME).exists()
 
 
 def test_partial_cv_is_not_complete_and_changed_data_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

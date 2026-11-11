@@ -50,6 +50,7 @@ from model.training.splits import (
     GroupSplit,
     build_cross_validation_splits,
 )
+from model.training.split_manifest import load_manifest_splits
 from model.training.trainer import (
     LOSS_NAME,
     GlobalFeatureScaler,
@@ -252,6 +253,9 @@ def _resolve_config_paths(config: dict[str, Any]) -> None:
         ("data", "physics_config_path"),
         ("output", "artifact_dir"),
     ):
+        # 关闭系数预测后物理路径完全不参与运行，允许省略、为 null 或指向不存在的文件。
+        if section == "data" and key == "physics_config_path" and not config.get("model", {}).get("predict_coefficient", True):
+            continue
         configured_path = Path(config[section][key])
         if not configured_path.is_absolute():
             configured_path = PROJECT_ROOT / configured_path
@@ -328,6 +332,9 @@ def _prepare_cross_validation_splits(
     model_ids, plant_counts, flow_speeds = _collect_split_labels(dataset)
     cv_config = config["cross_validation"]
     split_mode = str(cv_config.get("split_mode", "model"))
+    # 批量比较时由运行器生成公共清单；Transformer 和 baseline 直接消费同一份索引。
+    if cv_config.get("split_manifest_path"):
+        return split_mode, load_manifest_splits(dataset, config)
     splits = build_cross_validation_splits(
         split_mode=split_mode,
         n_samples=len(dataset),
@@ -413,6 +420,7 @@ def _prepare_predefined_datasets(
             path,
             negative_target_policy=config["data"]["negative_target_policy"],
             physical_config=physical_config,
+            predict_coefficient=config.get("model", {}).get("predict_coefficient", True),
         )
         for role, path in dataset_paths.items()
     }
@@ -989,7 +997,8 @@ def run_cross_validation(
     aggregate_metrics = compute_regression_metrics(
         [row["target_drag"] for row in all_prediction_rows],
         [row["predicted_drag"] for row in all_prediction_rows],
-        [row["isolated_drag"] for row in all_prediction_rows],
+        [row["isolated_drag"] for row in all_prediction_rows]
+        if config["model"].get("predict_coefficient", True) else None,
     )
     aggregate_result = {
         "split_mode": split_mode,
@@ -1033,8 +1042,10 @@ def run_cross_validation(
     _write_rows(
         output_dir / f"{root_prefix}_predictions.csv", all_prediction_rows
     )
+    # 跨折合并也使用与单折一致的文件名，避免把 N 单位的直接力误标成系数。
+    plant_suffix = "plant_coefficients" if config["model"].get("predict_coefficient", True) else "plant_forces"
     _write_rows(
-        output_dir / f"{root_prefix}_plant_coefficients.csv",
+        output_dir / f"{root_prefix}_{plant_suffix}.csv",
         all_coefficient_rows,
     )
 
@@ -1161,8 +1172,10 @@ def main() -> None:
 
     # 先完整加载物理表和 JSONL。若输入无效，程序会在触碰旧训练结果前失败，避免因为
     # 拼错数据路径或 YAML 内容而丢失上一次可用实验。
-    physical_config = load_physical_config(config["data"]["physics_config_path"])
-    config["resolved_physical_config"] = physical_config.to_dict()
+    # 直接力模式从入口就跳过物理配置，后续 Dataset 与镜像增强都不会启动传统求解。
+    predict_coefficient = config["model"].get("predict_coefficient", True)
+    physical_config = load_physical_config(config["data"]["physics_config_path"]) if predict_coefficient else None
+    config["resolved_physical_config"] = physical_config.to_dict() if physical_config is not None else None
     prepared_splits: tuple[str, list[GroupSplit]] | None = None
     if args.mode == PREDEFINED_SPLIT_MODE:
         # 三份 JSONL 的 schema、跨集合 sample_id、样本数和内容哈希全部在清理旧产物
@@ -1175,6 +1188,7 @@ def main() -> None:
             config["data"]["dataset_path"],
             negative_target_policy=config["data"]["negative_target_policy"],
             physical_config=physical_config,
+            predict_coefficient=predict_coefficient,
         )
 
     # CV 划分同样在清理前完成验证。这样 split_mode 拼写错误、分组不足或固定速度
@@ -1202,8 +1216,9 @@ def main() -> None:
             MODEL_SOURCE_ROOT,
             config_path,
             Path(config["data"]["dataset_path"]),
-            Path(config["data"]["physics_config_path"]),
         )
+        if predict_coefficient:
+            protected_paths += (Path(config["data"]["physics_config_path"]),)
         if args.mode == PREDEFINED_SPLIT_MODE:
             protected_paths += tuple(
                 Path(config["predefined_split"][key])

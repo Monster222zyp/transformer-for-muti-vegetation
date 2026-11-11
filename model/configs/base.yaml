@@ -3,7 +3,7 @@
 mode: cv
 
 # 可复现随机种子：控制分组划分、模型初始化和 DataLoader 洗牌。
-seed: 20261023
+seed: 20261111
 
 data:
   # Experiment 汇总脚本生成、包含逐株 x/y/angle/stiffness 的 schema3 JSONL。
@@ -14,6 +14,9 @@ data:
   negative_target_policy: clamp_to_zero
 
 model:
+  # true：预测 c 系数，再乘传统单株力；false：直接预测各株力（N）并求和。
+  # false 时训练、镜像增强和评估均跳过传统力求解器，也不读取 physics_config_path。
+  predict_coefficient: true
   global_input_dim: 3  # 全局输入：标准化流速、sin(共同转盘角)、cos(共同转盘角)。
   global_hidden_dim: 64  # 全局 MLP 的中间维度，输出仍为 d_model。
   plant_encoder_hidden_dim: 128  # 逐株角度/EI 编码 MLP 的中间维度。
@@ -29,6 +32,9 @@ model:
   use_conditional_layernorm: true
   condition_value_on_global: true
   condition_relative_value_on_global: true
+  use_gated_attention: false  # 聚合后按植株、按注意力头调节输出。
+  use_quest: false  # 用单位长度 Key 与原 Query 打分。
+  use_derf: false  # 用 Dynamic erf 替换 LayerNorm，FiLM 仍由上方开关控制。
   # x 越大越靠上游；水流从 x+ 一侧流向 x- 一侧。
   # soft 使用 ReLU(x_target-x_source-tolerance) 惩罚下游 source，但不完全屏蔽。
   #none soft hard 分别表示不使用、使用软屏蔽和使用硬屏蔽；hard 会直接将下游 source 的注意力权重置零。
@@ -58,7 +64,7 @@ training:
   # auto 会优先使用 CUDA；没有可用显卡时自动使用 CPU。
   device: auto
   # 每训练 1 个 epoch 向 terminal 输出一次训练集和验证集 loss。
-  progress_interval_epochs: 100
+  progress_interval_epochs: 10
   # loss_curve.png 每 1 个 epoch 取一个常规采样点。
   loss_plot_interval_epochs: 100
   # 完整 last.pt 每 100 个 epoch 保存一次；最终 epoch 和 early stopping 时仍会强制保存。
@@ -80,6 +86,42 @@ predefined_split:
   train_dataset_path: null
   validation_dataset_path: null
   test_dataset_path: null
+
+baselines:
+  # run_ablation.py 自动为每种划分各运行 MLP、Ridge、SVR、Random Forest 一次。
+  # 四种模型直接预测总力（N），沿用同一数据划分及 training.mirror_augmentation。
+  write_plots: true  # 为每折预测及批次比较保存图片；false 仍保存 CSV/JSON 指标。
+  clip_prediction_min: 0.0  # 总力预测的下限，单位 N；在目标反标准化之后应用。
+  mlp:
+    hidden_layer_sizes: [64, 32]  # 两层隐藏网络的宽度。
+    activation: relu
+    solver: adam
+    alpha: 0.0001  # 网络权重的 L2 惩罚强度。
+    batch_size: 32
+    learning_rate_init: 0.001
+    max_iter: 300  # 迭代上限，同时受 training.max_epochs（或 --max-epochs）限制。
+    tol: 0.0001
+    n_iter_no_change: 20  # 训练损失连续不改善时停止，不使用验证/测试数据。
+    early_stopping: false  # 必须关闭 sklearn 内部随机验证划分。
+    standardize_target: true  # 用本折 train 的均值/标准差缩放目标，预测自动恢复 N。
+  ridge:
+    alpha: 1.0  # 岭回归的权重平方惩罚强度。
+    solver: auto
+    standardize_target: false
+  svr:
+    kernel: rbf
+    C: 10.0
+    epsilon: 0.1  # 目标标准化后的误差容忍范围，不是 0.1 N。
+    gamma: scale
+    standardize_target: true
+  random_forest:
+    n_estimators: 200  # 决策树数量。
+    max_depth: null
+    min_samples_leaf: 2  # 每个叶节点至少两个训练样本。
+    max_features: 1.0
+    criterion: squared_error
+    n_jobs: -1  # 使用可用 CPU 核心；随机种子沿用 seed + fold。
+    standardize_target: false
 
 output:
   artifact_dir: model/artifacts

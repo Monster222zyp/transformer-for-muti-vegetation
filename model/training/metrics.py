@@ -18,6 +18,7 @@ FLOW_SPEED_METRIC_MATCH_RTOL = 0.0
 
 FLOW_SPEED_METRIC_MATCH_ATOL = 1.0e-8
 """匹配流速时的绝对容差，用于吸收 float32 转换产生的微小尾差。"""
+DEFAULT_MAPE_THRESHOLD = 1.0e-6  # 真实总力超过此阈值（N）时才计算百分比误差。
 
 
 def _as_1d_float(values: Any) -> np.ndarray:
@@ -31,37 +32,41 @@ def _as_1d_float(values: Any) -> np.ndarray:
 def compute_regression_metrics(
     target_drag: Any,
     predicted_drag: Any,
-    isolated_drag: Any,
-    mape_threshold: float = 1.0e-6,
+    isolated_drag: Any = None,
+    mape_threshold: float = DEFAULT_MAPE_THRESHOLD,
 ) -> dict[str, float]:
     """计算计划约定的阻力与相互作用系数指标。
 
     Args:
         target_drag: 已归零后的真实总阻力。
         predicted_drag: 模型预测的总阻力。
-        isolated_drag: 每个样本的 ``sum(D_i^(0))``。
+        isolated_drag: 每个样本的 ``sum(D_i^(0))``；直接力模式传 None，跳过 C 指标。
         mape_threshold: 仅当 ``target_drag`` 大于此值时计入 MAPE。
 
     Returns:
         包含 ``MAE_D``、``RMSE_D``、``R2``、``MAE_C``、``RMSE_C``、
         ``MAPE_D``、``MAPE_coverage`` 和 ``sMAPE_D`` 的字典。MAPE 没有
-        有效样本时返回 ``NaN``，覆盖率仍返回零。
+        有效样本时返回 ``NaN``，覆盖率仍返回零。没有物理基准时 C 指标为 NaN。
     """
 
     target = _as_1d_float(target_drag)
     predicted = _as_1d_float(predicted_drag)
-    isolated = _as_1d_float(isolated_drag)
-    if not (target.size == predicted.size == isolated.size):
-        raise ValueError("target_drag、predicted_drag 与 isolated_drag 长度必须一致。")
+    if target.size != predicted.size:
+        raise ValueError("target_drag 与 predicted_drag 长度必须一致。")
     if target.size == 0:
         raise ValueError("无法计算空数据集的指标。")
-    if np.any(isolated <= 0.0):
-        raise ValueError("isolated_drag 必须全部大于零。")
-
     error = predicted - target
-    target_c = target / isolated
-    predicted_c = predicted / isolated
-    error_c = predicted_c - target_c
+    # 直接力模式只评价总力，不生成虚假的物理基准或用零占位量作分母。
+    mae_c = rmse_c = float("nan")
+    if isolated_drag is not None:
+        isolated = _as_1d_float(isolated_drag)
+        if isolated.size != target.size:
+            raise ValueError("target_drag、predicted_drag 与 isolated_drag 长度必须一致。")
+        if not np.isfinite(isolated).all() or np.any(isolated <= 0.0):
+            raise ValueError("isolated_drag 必须全部为有限正数且大于零。")
+        error_c = predicted / isolated - target / isolated
+        mae_c = float(np.mean(np.abs(error_c)))
+        rmse_c = float(np.sqrt(np.mean(error_c**2)))
 
     # 常量标签的总平方和为零，此时 R² 没有数学定义，显式记作 NaN。
     total_sum_squares = np.sum((target - target.mean()) ** 2)
@@ -90,8 +95,8 @@ def compute_regression_metrics(
         "MAE_D": float(np.mean(np.abs(error))),
         "RMSE_D": float(np.sqrt(np.mean(error**2))),
         "R2": r2,
-        "MAE_C": float(np.mean(np.abs(error_c))),
-        "RMSE_C": float(np.sqrt(np.mean(error_c**2))),
+        "MAE_C": mae_c,
+        "RMSE_C": rmse_c,
         "MAPE_D": mape,
         "MAPE_coverage": float(np.mean(mape_mask)),
         "sMAPE_D": float(np.mean(smape_terms) * 100.0),
@@ -195,10 +200,11 @@ def compute_metrics_by_flow_speed(
 
         # 先显式提取三组基础量，再交给统一指标函数，确保总体与分组口径一致。
         target_drag = [row["target_drag"] for row in rows]
+        isolated_drag = [row["isolated_drag"] for row in rows]
         metrics = compute_regression_metrics(
             target_drag,
             [row["predicted_drag"] for row in rows],
-            [row["isolated_drag"] for row in rows],
+            None if all(value is None for value in isolated_drag) else isolated_drag,
         )
         grouped_metrics[f"{speed:.1f}"] = {
             "sample_count": len(rows),

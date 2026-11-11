@@ -9,9 +9,11 @@ from .attention import (
     DEFAULT_DIRECTIONAL_SOFT_ACTIVATION,
     DEFAULT_DIRECTIONAL_SOFT_STRENGTH,
     DEFAULT_DIRECTIONAL_TOLERANCE,
+    DEFAULT_USE_GATED_ATTENTION,
+    DEFAULT_USE_QUEST,
     HydroMultiHeadAttention,
 )
-from .conditional_norm import ConditionalLayerNorm
+from .conditional_norm import DEFAULT_USE_DERF, ConditionalLayerNorm
 
 
 class HydroTransformerBlock(nn.Module):
@@ -38,10 +40,14 @@ class HydroTransformerBlock(nn.Module):
         directional_soft_activation: str = DEFAULT_DIRECTIONAL_SOFT_ACTIVATION,
         directional_soft_strength: float = DEFAULT_DIRECTIONAL_SOFT_STRENGTH,
         directional_tolerance: float = DEFAULT_DIRECTIONAL_TOLERANCE,
+        use_gated_attention: bool = DEFAULT_USE_GATED_ATTENTION,
+        use_quest: bool = DEFAULT_USE_QUEST,
+        use_derf: bool = DEFAULT_USE_DERF,
     ) -> None:
         super().__init__()
+        # 两处归一化使用同一选项。FiLM 的开关只控制工况调制。
         self.norm1 = ConditionalLayerNorm(
-            d_model, condition_dim, enabled=use_conditional_layernorm
+            d_model, condition_dim, enabled=use_conditional_layernorm, use_derf=use_derf
         )
         self.attention = HydroMultiHeadAttention(
             d_model=d_model,
@@ -58,9 +64,11 @@ class HydroTransformerBlock(nn.Module):
             directional_soft_activation=directional_soft_activation,
             directional_soft_strength=directional_soft_strength,
             directional_tolerance=directional_tolerance,
+            use_gated_attention=use_gated_attention,
+            use_quest=use_quest,
         )
         self.norm2 = ConditionalLayerNorm(
-            d_model, condition_dim, enabled=use_conditional_layernorm
+            d_model, condition_dim, enabled=use_conditional_layernorm, use_derf=use_derf
         )
         self.feed_forward = nn.Sequential(
             nn.Linear(d_model, ffn_dim),

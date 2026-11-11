@@ -246,13 +246,15 @@ def main() -> None:
     if not isinstance(model_config, dict):
         raise ValueError("checkpoint 缺少 resolved model_config。")
     metadata = checkpoint.get("checkpoint_metadata", {})
+    # 先恢复实际模型模式，再决定是否需要冻结的物理参数；旧 checkpoint 缺开关时默认 true。
+    model = HydroTransformer(**model_config)
     physical_payload = metadata.get("physical_config")
-    if not isinstance(physical_payload, dict):
+    if model.config.predict_coefficient and not isinstance(physical_payload, dict):
         raise ValueError(
             "checkpoint 缺少按角度查询阻力所需的 physical_config；"
             "请使用当前代码重新训练。"
         )
-    physical_config = load_physical_config(physical_payload)
+    physical_config = load_physical_config(physical_payload) if model.config.predict_coefficient else None
     dataset_path, output_dir = _resolve_evaluation_paths(
         args, metadata
     )
@@ -262,7 +264,6 @@ def main() -> None:
         dataset_path, metadata, args.external_data
     )
 
-    model = HydroTransformer(**model_config)
     checkpoint = load_checkpoint(checkpoint_path, model, map_location=device)
     scaler = GlobalFeatureScaler.from_dict(checkpoint["scaler"])
     negative_target_policy = metadata.get(
@@ -272,6 +273,7 @@ def main() -> None:
         dataset_path,
         negative_target_policy=negative_target_policy,
         physical_config=physical_config,
+        predict_coefficient=model.config.predict_coefficient,
     )
     indices, evaluation_scope = _select_evaluation_indices(
         dataset, metadata, args.external_data
@@ -307,7 +309,8 @@ def main() -> None:
         "dataset_path": str(dataset_path),
         "dataset_sha256": dataset_sha256,
         "negative_target_policy": negative_target_policy,
-        "physical_config": physical_config.to_dict(),
+        "predict_coefficient": model.config.predict_coefficient,
+        "physical_config": physical_config.to_dict() if physical_config is not None else None,
         "sample_count": int(indices.size),
         "device": str(device),
         "batch_size": int(args.batch_size),

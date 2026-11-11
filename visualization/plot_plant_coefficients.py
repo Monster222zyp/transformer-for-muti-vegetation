@@ -1,4 +1,4 @@
-"""从配置文件读取 checkpoint 与 sample JSONL，绘制逐株预测系数热力图。
+"""从配置文件读取 checkpoint 与 sample JSONL，绘制逐株系数或预测力热力图。
 
 运行方式（在仓库任意位置均可）：
 
@@ -15,6 +15,8 @@
 模型输出的逐株 ``c`` 是 latent coefficient（潜在系数）。总预测阻力满足
 ``predicted_drag = Σ(c_i × single_drag_i)``，因此这里绘制的 ``c`` 不等同于可以
 直接测量的单株阻力，也不同于整体阻力比值 ``C``。
+当 checkpoint 的 predict_coefficient=false 时改为绘制 plant_drag（N），不加载传统
+物理配置或调用求解器；高斯图显示预测力的加权叠加，仅用于展示，不是额外实测标签。
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from matplotlib.path import Path as MatplotlibPath
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 REPOSITORY_ROOT = SCRIPT_DIRECTORY.parent
 DEFAULT_CONFIG_PATH = SCRIPT_DIRECTORY / "config.yaml"
+DEFAULT_PREDICT_COEFFICIENT = True  # 旧 checkpoint 和手动构造的绘图结果默认解释为系数。
 
 # 从 visualization 子目录直接执行时，Python 默认看不到仓库根目录下的 model 包。
 if str(REPOSITORY_ROOT) not in sys.path:
@@ -116,8 +119,10 @@ class SamplePrediction:
         angle: 实验旋转角度，单位为 degree。
         flow_speed: 流速，单位为 m/s。
         positions: 真实水草坐标，形状为 ``[N, 2]``。
-        coefficients: 与 positions 对齐的逐株系数 c，形状为 ``[N]``。
+        coefficients: 与 positions 对齐的逐株系数 c，形状为 ``[N]``；直接力模式为 None。
         predicted_drag: 模型预测的总阻力，单位为 N。
+        plant_drag: 与 positions 对齐的逐株预测力（N）。
+        predict_coefficient: 选择图中的数值含义和单位，来自 checkpoint 而非绘图配置。
     """
 
     dataset_row_index: int
@@ -125,8 +130,19 @@ class SamplePrediction:
     angle: int
     flow_speed: float
     positions: np.ndarray
-    coefficients: np.ndarray
+    coefficients: np.ndarray | None
     predicted_drag: float
+    plant_drag: np.ndarray | None = None
+    predict_coefficient: bool = DEFAULT_PREDICT_COEFFICIENT
+
+    @property
+    def plot_values(self) -> np.ndarray:
+        """返回应绘制的逐株数值；系数与 N 单位的力分别保存在不同字段中。"""
+
+        values = self.coefficients if self.predict_coefficient else self.plant_drag
+        if values is None:
+            raise ValueError("推理结果缺少当前模式需要的逐株系数或逐株力。")
+        return values
 
 
 @dataclass(frozen=True)
@@ -335,7 +351,9 @@ def load_model_bundle(
     checkpoint = load_checkpoint(checkpoint_path, model, map_location=device)
     metadata = checkpoint.get("checkpoint_metadata")
     scaler_payload = checkpoint.get("scaler")
-    if not isinstance(metadata, Mapping) or "physical_config" not in metadata:
+    if not isinstance(metadata, Mapping):
+        raise ValueError("checkpoint 缺少 checkpoint_metadata。")
+    if model.config.predict_coefficient and not isinstance(metadata.get("physical_config"), dict):
         raise ValueError("checkpoint 缺少 checkpoint_metadata.physical_config。")
     if not isinstance(scaler_payload, dict):
         raise ValueError("checkpoint 缺少训练期 scaler，不能重新拟合输入 sample。")
@@ -367,7 +385,9 @@ def predict_all_samples(
         raise FileNotFoundError(
             f"找不到输入 sample JSONL：{config.samples_dataset_path}"
         )
-    physical_config = load_physical_config(metadata["physical_config"])
+    # 绘图模式跟随训练好的模型；直接力模式完全跳过物理配置的加载与校验。
+    predict_coefficient = model.config.predict_coefficient
+    physical_config = load_physical_config(metadata["physical_config"]) if predict_coefficient else None
     negative_target_policy = str(metadata.get("negative_target_policy", "clamp_to_zero"))
 
     # HydroDataset 负责严格验证 JSONL、逐株坐标、原始角度、实测 EI 和物理配置，
@@ -376,6 +396,7 @@ def predict_all_samples(
         config.samples_dataset_path,
         negative_target_policy=negative_target_policy,
         physical_config=physical_config,
+        predict_coefficient=predict_coefficient,
     )
     predictions: list[SamplePrediction] = []
 
@@ -411,8 +432,11 @@ def predict_all_samples(
                 angle=int(sample["angle"]),
                 flow_speed=float(sample["flow_speed"]),
                 positions=positions[0, :plant_count].detach().cpu().numpy(),
-                coefficients=outputs["coefficient"][0, :plant_count].detach().cpu().numpy(),
+                coefficients=outputs["coefficient"][0, :plant_count].detach().cpu().numpy()
+                if predict_coefficient else None,
                 predicted_drag=float(outputs["total_drag"][0].item()),
+                plant_drag=outputs["plant_drag"][0, :plant_count].detach().cpu().numpy(),
+                predict_coefficient=predict_coefficient,
             )
         )
     return predictions
@@ -525,7 +549,7 @@ def build_gaussian_field(
         + (grid_y[None] - plant_display_coordinates[:, 1, None, None]) ** 2
     )
     gaussian_weights = np.exp(-squared_distance / (2.0 * sigma**2))
-    influence = np.sum(prediction.coefficients[:, None, None] * gaussian_weights, axis=0)
+    influence = np.sum(prediction.plot_values[:, None, None] * gaussian_weights, axis=0)
 
     boundary_path = MatplotlibPath(boundary)
     grid_points = np.column_stack((grid_x.ravel(), grid_y.ravel()))
@@ -560,10 +584,10 @@ def make_point_normalizations(
     """
 
     if shared:
-        coefficient_maximum = max(safe_upper_bound(item.coefficients) for item in predictions)
+        coefficient_maximum = max(safe_upper_bound(item.plot_values) for item in predictions)
         return [Normalize(vmin=0.0, vmax=coefficient_maximum)] * len(predictions)
     return [
-        Normalize(vmin=0.0, vmax=safe_upper_bound(item.coefficients))
+        Normalize(vmin=0.0, vmax=safe_upper_bound(item.plot_values))
         for item in predictions
     ]
 
@@ -614,7 +638,7 @@ def plot_point_coefficients(
     config: ScriptConfig,
     output_path: Path,
 ) -> None:
-    """绘制第一类图：只在真实水草格点按逐株 c 填色。"""
+    """只在真实水草格点按当前模式的逐株系数或预测力填色。"""
 
     figure, axis = plt.subplots(figsize=config.figure_size_inches, constrained_layout=True)
     plant_display_coordinates = to_display_coordinates(prediction.positions)
@@ -633,7 +657,7 @@ def plot_point_coefficients(
     colored_points = axis.scatter(
         plant_display_coordinates[:, 0],
         plant_display_coordinates[:, 1],
-        c=prediction.coefficients,
+        c=prediction.plot_values,
         cmap=config.point_colormap,
         norm=normalization,
         marker="h",
@@ -643,7 +667,7 @@ def plot_point_coefficients(
         zorder=2,
     )
     if config.annotate_coefficients:
-        for point, coefficient in zip(plant_display_coordinates, prediction.coefficients):
+        for point, coefficient in zip(plant_display_coordinates, prediction.plot_values):
             axis.text(
                 point[0],
                 point[1],
@@ -656,9 +680,10 @@ def plot_point_coefficients(
             )
 
     colorbar = figure.colorbar(colored_points, ax=axis, pad=0.02)
-    colorbar.set_label("latent coefficient c")
+    colorbar.set_label("latent coefficient c" if prediction.predict_coefficient else "逐株预测力（N）")
+    value_title = "逐株预测系数 c" if prediction.predict_coefficient else "逐株预测力（N）"
     axis.set_title(
-        "逐株预测系数 c（仅有水草的格点）\n"
+        f"{value_title}（仅有水草的格点）\n"
         f"JSONL row={prediction.dataset_row_index}, model={prediction.model_id}, "
         f"angle={prediction.angle}°, "
         f"flow={prediction.flow_speed:g} m/s, predicted drag={prediction.predicted_drag:.4f} N"
@@ -709,7 +734,7 @@ def plot_gaussian_influence(
         )
 
     colorbar = figure.colorbar(contour, ax=axis, pad=0.02)
-    colorbar.set_label("summed Gaussian c influence")
+    colorbar.set_label("summed Gaussian c influence" if prediction.predict_coefficient else "力的高斯加权叠加（N）")
     axis.set_title(
         "完整六边形的高斯叠加影响\n"
         f"JSONL row={prediction.dataset_row_index}, σ={config.gaussian_sigma:g}, "
@@ -726,7 +751,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     """创建只负责指定独立 config 文件位置的命令行解析器。"""
 
     parser = argparse.ArgumentParser(
-        description="从 config 指定的 JSONL 读取 sample，并绘制模型逐株 c 热力图。"
+        description="从 config 指定的 JSONL 读取 sample，按 checkpoint 模式绘制逐株系数或力热力图。"
     )
     parser.add_argument(
         "--config",
@@ -822,7 +847,8 @@ def main() -> int:
             )
             gaussian_norm = Normalize(vmin=0.0, vmax=gaussian_upper_bound)
             stem = output_stem(prediction)
-            point_path = config.output_directory / f"{stem}_point_coefficients.png"
+            point_suffix = "point_coefficients" if prediction.predict_coefficient else "point_forces"
+            point_path = config.output_directory / f"{stem}_{point_suffix}.png"
             gaussian_path = config.output_directory / f"{stem}_gaussian_influence.png"
             plot_point_coefficients(
                 prediction,

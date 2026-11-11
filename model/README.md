@@ -2,16 +2,68 @@
 
 本目录包含 HydroTransformer 网络、训练与评估代码。模型读取逐株位置、转盘角度、实测弯曲刚度 EI 和真实流速，预测整个构型的总阻力。JSONL 是“一行一个 JSON 对象”的数据文件；新数据采用严格 schema v3，即第 3 版字段与校验规则。2026-10-22 核对时，`configs/base.yaml` 指向根目录 1197 条最新全角度记录的 `dataset.jsonl`；最新数据也位于 `datasets/multi_stiffness/dataset.jsonl`，其六角子集为同目录 287 条的 `dataset_60deg.jsonl`。`datasets/所有.jsonl` 的 460 条属于历史批次。旧批次重建脚本默认输出到 `Experiment/output/rebuilt_all/`。
 
-这里提到的“硬度”明确指弯曲刚度 `EI`，单位 N·m²，不是相对倍数，也不是杨氏模量 `E`。`plants[].stiffness` 是 EI 的数值；例如 `1.0` 就表示 `1.0 N·m²`。EI 同时进入逐株神经网络编码和物理默认力计算。
+这里提到的“硬度”明确指弯曲刚度 `EI`，单位 N·m²，不是相对倍数，也不是杨氏模量 `E`。`plants[].stiffness` 是 EI 的数值；例如 `1.0` 就表示 `1.0 N·m²`。EI 始终进入逐株神经网络编码；系数模式下还参与物理默认力计算。
 
 首次维护本目录时，建议同时阅读 [项目维护者指南](../文档/维护者指南/README.md) 和 [训练产物与结果解释](../文档/维护者指南/训练产物与结果解释.md)。最新的逐株 EI、schema3、角度编码和 checkpoint6 规则以本 README 与 [配置说明](configs/README.md) 为准；早期指南中共享 Token 或旧数据版本的描述属于历史架构。
 
+## 预测系数或直接预测单株力
+
+在 `model/configs/base.yaml` 的 `model` 节点中设置唯一开关：
+
+```yaml
+model:
+  # true 保持原模型；false 直接预测每株阻力，单位 N。
+  predict_coefficient: false
+```
+
+| 开关 | 逐株输出 | 总力计算 | 传统求解器 |
+|---|---|---|---|
+| `true`（默认） | `c_i = exp(clamp(raw_i))`，无量纲 | `Σ(c_i × single_drag_i)` | 数据加载和训练镜像时求解 |
+| `false` | `F_i = Softplus(raw_i)`，单位 N | `ΣF_i` | 训练、镜像、评估和逐株绘图均跳过 |
+
+`raw_i` 是共享输出头为第 i 株生成的标量。Softplus 是把实数平滑转换为非负值的激活函数，数学形式为 `log(1 + exp(raw_i))`；实现使用 PyTorch 的稳定计算。直接力模式不使用系数的 `log_coefficient_min/max` 截断，不给力额外设置上限。padding（为凑齐 batch 长度而补出的空位置）在两种模式下都输出零力。
+
+关闭开关后不读取 `data.physics_config_path`，该路径可以为 `null` 或不存在。位置、角度、EI 和流速仍作为网络输入；`single_drag` 仅保留为数据接口的全零占位量，直接调用 `forward` 时也可显式传入 `single_drag=None`。两种模式都返回 `plant_drag [B,N]` 和 `total_drag [B]`，只有系数模式返回 `coefficient` 与 `log_coefficient`；B 是 batch 样本数，N 是补齐后的株数。
+
+训练标签仍是样本总力 `measurements.FX_0`，损失仍监督总力。直接力模式的逐株结果是模型根据总力标签学到的贡献分配，没有逐株实测标签直接约束，不能仅凭总力误差确认每株力都准确。
+
+直接力模式导出 `*_plant_forces.csv`，其中 `predicted_plant_drag` 为逐株预测力（N）；系数模式沿用 `*_plant_coefficients.csv`，并增加同名逐株力列。直接力模式的 `isolated_drag`、`target_C`、`predicted_C`、`single_drag` 和 `latent_coefficient` 无可用值，CSV 留空；`MAE_C/RMSE_C` 记为 NaN。总力指标正常计算，折线图按真实总力及源行号排序，省略传统基线曲线和基线散点图。
+
+checkpoint（保存权重和模型设置的文件）会记录开关。评估和逐株绘图自动恢复该模式。缺少开关的旧 v6 checkpoint 按 `true` 解释；两种模式禁止混用权重进行恢复，切换模式应重新训练并使用独立产物目录。以下涉及物理默认力、系数文件和传统基线的说明适用于 `true` 模式。
+
 ## 1. 环境安装
 
-批量进行 RoPE/relative value × sample/plant_count 的八工况消融可使用
-`python -m model.run_ablation`，详见 [批量消融使用说明](../文档/工作记录/八工况消融实验20261022/使用说明.md)。
-默认结果写到仓库父目录的 `ablation_rope_relative_value_20261022/`，每工况独立
-保存 artifacts，批次根目录用 `comparison.csv` 和 `comparison.md` 比较 MAPE_D、R²。
+批量比较 Transformer 消融与 MLP、Ridge、SVR、Random Forest 可使用
+`python -m model.run_ablation`，详见 [配置与批量实验说明](configs/README.md)。
+每种 `sample`/`plant_count` 划分包含五个原有 Transformer 工况及四种 baseline，
+共 18 个工况。所有算法读取 `shared_splits.json` 中的相同 train/validation/test 索引，
+沿用相同镜像增强设置。baseline 根据实际坐标恢复固定 37 格点特征，直接预测总力（N）。
+默认结果写到仓库父目录的 `ablation_with_baselines_20261029/`，每工况独立保存 artifacts。
+批次根目录和根目录的 `artifacts/` 均有 `comparison.csv`、`comparison.md`，比较
+MAPE_D、RMSE_D、MAE_D、R² 等指标。每项指标单独生成一张双向柱状图，例如
+`artifacts/comparison_MAPE_D.png`，同一配置左侧为 sample、右侧为 plant_count，
+两侧使用相同刻度，柱端显示实际指标数值。
+
+`python -m model.run_ablation --suite modern` 会运行原有 18 个工况，再追加两种
+划分各七种新组件组合，共 32 个工况。默认目录为仓库父目录的
+`ablation_modern_with_baselines/`。可先加 `--dry-run` 检查生成的配置。
+
+先执行 `python -m model.run_ablation --dry-run` 可检查 18 份配置而不训练。
+四种 baseline 的默认超参数集中在 `configs/base.yaml` 的 `baselines` 节点：
+MLP/Ridge/SVR 的输入缩放器仅在本折训练数据上拟合，MLP/SVR 默认也缩放目标，预测自动
+恢复 N。MLP 不使用内部随机验证集，其迭代上限同时受 `training.max_epochs` 限制。
+这些模型沿用 sklearn 原生训练目标，使用外部 validation 报告指标，不冒充 Transformer
+的相对损失或提前停止训练。普通 CV 指标合并各折 test 后重算，全量模型另存 `.joblib`。
+baseline 只输出总力，因而没有逐株力或逐株系数 CSV。
+
+独立训练和恢复评估可使用：
+
+```powershell
+# estimator 可替换为 mlp、ridge、svr、random_forest；输出目录请独立设置。
+python -m model.train_baseline --estimator svr --config model/configs/base.yaml --artifact-dir model/artifacts/svr
+# fold 模型只评估本折 held-out test；final_model.joblib 评估原数据时标记为 in_sample。
+python -m model.evaluate_baseline --checkpoint model/artifacts/svr/fold_0/model.joblib
+```
 
 建议使用 Python 3.11，在项目根目录执行：
 
@@ -55,7 +107,7 @@ sample_id,model_id,angle,vegetation_layout,TX,TY,TZ,FX_0,FY_0,FZ,flow_speed
 - `positions [N,2]`：N 株有效水草的二维无量纲坐标，相邻格点距离为 1；
 - `plant_angles [N]`：每根水草的转盘角 θ，单位 degree，用于网络编码、审计和默认力计算；
 - `plant_stiffness [N]`：每根水草的实测弯曲刚度 EI，单位 N·m²；
-- `single_drag [N]`：按转盘角度、逐株 EI、当前真实流速及物理参数计算的孤立单株基准阻力；
+- `single_drag [N]`：系数模式按角度、EI、真实流速及物理参数计算的孤立单株基准阻力；直接力模式为零占位量；
 - `global_features [3]`：数据加载阶段的 `[真实 U, sin(A), cos(A)]`，A 为共同转盘角；
 - `target_drag`：用于训练的 `max(FX_0, 0)`；
 - `raw_target_drag`：未经截断的原始 `FX_0`，仅供审计；
@@ -85,7 +137,7 @@ Dataset 调用项目内的原 `seagrass_drag` 求解器，直接取其 `total_fo
 后者根据流速和共同角度调整该层的归一化参数。全局输入为
 `[标准化 U, sin(A), cos(A)]`。只标准化 U，保留两个角特征的物理范围。
 位置仍通过 2D RoPE 和 relative Value 进入 attention，即根据位置决定植株之间
-的信息交换方式；单株默认力仍在输出时与逐株系数相乘并求和。
+的信息交换方式；最终根据 `predict_coefficient` 选择系数乘默认力或直接输出单株力并求和。
 
 schema v1 要求坐标与固定网格一致；schema v2 允许现有非六角数据的真实坐标：
 `grid_index` 指向向下取整到 60° 的旋转排布锚点，x/y 再顺时针旋转 `angle%60`。

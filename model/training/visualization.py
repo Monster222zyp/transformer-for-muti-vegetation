@@ -96,10 +96,33 @@ def _finite_number(row: Mapping[str, Any], field: str, row_index: int) -> float:
     return value
 
 
+def uses_physics_baseline(predictions: Sequence[Mapping[str, Any]]) -> bool:
+    """predictions 为同一模式的预测记录；返回是否应读取并绘制传统基准力。
+
+    历史记录没有 predict_coefficient 字段时默认为系数模式，继续严格验证基准力。
+    CSV 会把布尔值转成字符串，因此同时接受 "True"/"False"（不区分大小写）。
+    混用两种模式会导致图例含义不明确，因此直接报错。
+    """
+
+    modes = set()
+    for row_index, row in enumerate(predictions):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"第 {row_index} 条预测必须是字段字典，实际为 {type(row).__name__}")
+        mode = row.get("predict_coefficient", True)
+        if isinstance(mode, str) and mode.lower() in ("true", "false"):
+            mode = mode.lower() == "true"
+        if not isinstance(mode, bool):
+            raise ValueError("预测记录中的 predict_coefficient 必须是布尔值。")
+        modes.add(mode)
+    if len(modes) != 1:
+        raise ValueError("同一张图不能混用系数模式和直接力模式的记录。")
+    return modes.pop()
+
+
 def sort_drag_predictions(
     predictions: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """按 isolated drag、target drag 和 source index 排序预测记录。
+    """系数模式按基准力、真实力和行号排序；直接力模式按真实力和行号排序。
 
     排序优先级依次为：
 
@@ -120,6 +143,7 @@ def sort_drag_predictions(
 
     if not predictions:
         raise ValueError("无法绘制 drag 对比图：predictions 不能为空。")
+    use_baseline = uses_physics_baseline(predictions)
 
     # 将已校验的排序键和记录放在一起，避免排序时反复转换同一个字段。
     validated_rows: list[tuple[float, float, float, int, dict[str, Any]]] = []
@@ -130,8 +154,8 @@ def sort_drag_predictions(
             )
 
         # 除排序字段外也提前校验 predicted_drag，确保画图阶段不会得到半成品。
-        isolated_drag = _finite_number(row, "isolated_drag", original_index)
         target_drag = _finite_number(row, "target_drag", original_index)
+        isolated_drag = _finite_number(row, "isolated_drag", original_index) if use_baseline else target_drag
         source_index = _finite_number(row, "source_index", original_index)
         _finite_number(row, "predicted_drag", original_index)
 
@@ -156,7 +180,7 @@ def write_drag_comparison_plot(
     *,
     title: str = "Drag prediction comparison",
 ) -> Path:
-    """把 target、predicted 与 isolated drag 绘制为三条折线并保存 PNG。
+    """绘制真实力与预测力，系数模式额外绘制传统基准力，保存 PNG。
 
     参数:
         predictions: ``predict_dataset`` 返回的逐样本预测行列表。
@@ -181,7 +205,7 @@ def write_drag_comparison_plot(
     sample_numbers = list(range(1, len(sorted_rows) + 1))
     target_drag = [float(row["target_drag"]) for row in sorted_rows]
     predicted_drag = [float(row["predicted_drag"]) for row in sorted_rows]
-    isolated_drag = [float(row["isolated_drag"]) for row in sorted_rows]
+    use_baseline = uses_physics_baseline(sorted_rows)
 
     # 宽度随样本量缓慢增长并设置上限，兼顾少量点的可读性与大量点的文件大小。
     figure_width = min(18.0, max(10.0, len(sorted_rows) * 0.08))
@@ -204,14 +228,16 @@ def write_drag_comparison_plot(
             marker="o",
             markersize=2.5,
         )
-        axis.plot(
-            sample_numbers,
-            isolated_drag,
-            label="isolated_drag",
-            linewidth=1.4,
-            marker="o",
-            markersize=2.5,
-        )
+        # 直接力模式不计算传统力，也不把数据层的零占位量绘制成基准线。
+        if use_baseline:
+            axis.plot(
+                sample_numbers,
+                [float(row["isolated_drag"]) for row in sorted_rows],
+                label="isolated_drag",
+                linewidth=1.4,
+                marker="o",
+                markersize=2.5,
+            )
 
         axis.set_title(title)
         axis.set_xlabel("Sorted sample index")
@@ -231,7 +257,7 @@ def _draw_drag_lines(
     axis: Any,
     sorted_rows: Sequence[Mapping[str, Any]],
 ) -> None:
-    """在指定 matplotlib 坐标轴上绘制三条阻力折线。
+    """在指定 matplotlib 坐标轴上绘制当前预测模式可用的阻力折线。
 
     参数:
         axis: matplotlib 的 ``Axes`` 对象，负责承载当前子图。
@@ -257,12 +283,13 @@ def _draw_drag_lines(
         label="predicted_drag",
         **line_settings,
     )
-    axis.plot(
-        sample_numbers,
-        [float(row["isolated_drag"]) for row in sorted_rows],
-        label="isolated_drag",
-        **line_settings,
-    )
+    if uses_physics_baseline(sorted_rows):
+        axis.plot(
+            sample_numbers,
+            [float(row["isolated_drag"]) for row in sorted_rows],
+            label="isolated_drag",
+            **line_settings,
+        )
 
 
 def write_drag_comparison_by_flow_speed_plot(
@@ -368,8 +395,9 @@ def write_drag_parity_plots(
     if axis_mode not in DRAG_PARITY_AXIS_MODES:
         raise ValueError("axis_mode 必须是 independent 或 shared。")
 
-    # 一次性校验两张图要使用的全部数据，防止第二张图才发现输入错误。
-    fields = (PARITY_MEASUREMENT_FIELD, *(series[1] for series in PARITY_SERIES))
+    # 直接力模式只输出模型散点图；可用序列也决定 shared 模式的坐标范围。
+    series_to_plot = PARITY_SERIES if uses_physics_baseline(predictions) else PARITY_SERIES[:1]
+    fields = (PARITY_MEASUREMENT_FIELD, *(series[1] for series in series_to_plot))
     values: dict[str, list[float]] = {field: [] for field in fields}
     for row_index, row in enumerate(predictions):
         if not isinstance(row, Mapping):
@@ -390,7 +418,7 @@ def write_drag_parity_plots(
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     output_paths: dict[str, Path] = {}
-    for name, field, series_title, ylabel, color in PARITY_SERIES:
+    for name, field, series_title, ylabel, color in series_to_plot:
         # 两张图分别计算各自的误差；常量实测值或单样本没有可定义的 R²。
         predicted = np.asarray(values[field], dtype=np.float64)
         # 每张图的 x、y 同时覆盖本图全部数据与零点，再在两端留白；不裁剪离群点。
@@ -444,7 +472,8 @@ def write_drag_parity_plots(
             axis.legend(loc="lower right")
             # 明示两图是否共用范围，提醒读者结合刻度和误差指标比较模型与基线。
             axis.text(
-                *PARITY_AXIS_NOTE_POSITION, PARITY_AXIS_NOTES[axis_mode],
+                *PARITY_AXIS_NOTE_POSITION,
+                PARITY_AXIS_NOTES[axis_mode] if len(series_to_plot) > 1 else "Axis range: model prediction",
                 transform=axis.transAxes, ha="center", va="top",
                 fontsize=PARITY_AXIS_NOTE_FONT_SIZE, color=PARITY_REFERENCE_COLOR,
             )
@@ -460,6 +489,7 @@ def write_drag_parity_plots(
 
 __all__ = [
     "sort_drag_predictions",
+    "uses_physics_baseline",
     "write_drag_comparison_by_flow_speed_plot",
     "write_drag_comparison_plot",
     "write_drag_parity_plots",

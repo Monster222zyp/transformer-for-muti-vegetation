@@ -9,23 +9,47 @@ from typing import Any
 
 import yaml
 
+from ..models.model import MODERN_COMPONENT_DEFAULTS
+
 
 DEFAULT_TRAINING_MIRROR_AUGMENTATION = True
 # 散点图默认独立取范围；shared 用于需要两图严格共用尺度的展示。
 DEFAULT_DRAG_PARITY_AXIS_MODE = "independent"
 DRAG_PARITY_AXIS_MODES = ("independent", "shared")
+DEFAULT_PREDICT_COEFFICIENT = True  # 缺省与旧配置一致，预测 c 后乘传统单株力。
+# 四种 baseline 的默认参数集中在这里；base.yaml 可以逐项覆盖，不影响 Transformer 配置。
+DEFAULT_BASELINE_CONFIG: dict[str, Any] = {
+    "write_plots": True,
+    "clip_prediction_min": 0.0,
+    "mlp": {
+        "hidden_layer_sizes": [64, 32], "activation": "relu", "solver": "adam",
+        "alpha": 1.0e-4, "batch_size": 32, "learning_rate_init": 1.0e-3,
+        "max_iter": 300, "tol": 1.0e-4, "n_iter_no_change": 20,
+        # 禁止 sklearn 在 train 内再次随机切出验证集；沿用项目外部 validation。
+        "early_stopping": False, "standardize_target": True,
+    },
+    "ridge": {"alpha": 1.0, "solver": "auto", "standardize_target": False},
+    "svr": {"kernel": "rbf", "C": 10.0, "epsilon": 0.1, "gamma": "scale", "standardize_target": True},
+    "random_forest": {
+        "n_estimators": 200, "max_depth": None, "min_samples_leaf": 2,
+        "max_features": 1.0, "criterion": "squared_error", "n_jobs": -1,
+        "standardize_target": False,
+    },
+}
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
     # 训练入口模式：cv 使用自动划分，predefined 使用下方三份独立 JSONL。
     "mode": "cv",
     "seed": 20260814,
+    "baselines": DEFAULT_BASELINE_CONFIG,
     "data": {
         "dataset_path": "Experiment/output/dataset.jsonl",
         "physics_config_path": "model/configs/physical.yaml",
         "negative_target_policy": "clamp_to_zero",
     },
     "model": {
+        "predict_coefficient": DEFAULT_PREDICT_COEFFICIENT,
         "global_input_dim": 3,
         "global_hidden_dim": 64,
         "plant_encoder_hidden_dim": 128,
@@ -38,6 +62,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "use_rope": True,
         "use_relative_value": True,
         "use_conditional_layernorm": True,
+        **MODERN_COMPONENT_DEFAULTS,
         "condition_value_on_global": True,
         "condition_relative_value_on_global": True,
         # 正式训练默认使用可微的方向惩罚；HydroTransformer 直接构造时仍默认 none，
@@ -111,6 +136,9 @@ def load_config(path: str | Path | None) -> dict[str, Any]:
         raise ValueError("配置文件顶层必须是键值映射。")
     config = _deep_merge(DEFAULT_CONFIG, user_config)
     # 必须使用 YAML 布尔值，避免字符串 "false" 被 Python 当成开启。
+    for key in ("predict_coefficient", *MODERN_COMPONENT_DEFAULTS):
+        if not isinstance(config["model"][key], bool):
+            raise ValueError(f"model.{key} 必须是布尔值 true 或 false。")
     if not isinstance(config["training"]["mirror_augmentation"], bool):
         raise ValueError("training.mirror_augmentation 必须是布尔值 true 或 false。")
     # 在训练开始和旧产物清理前拒绝未知绘图模式，避免训练结束时才暴露拼写错误。

@@ -5,6 +5,7 @@ from typing import Optional, Tuple, Union
 
 import torch
 from torch import Tensor, nn
+from torch.nn import functional as F
 
 from .conditional_norm import FeatureWiseLinearModulation
 from .relative_geometry import RelativeGeometryEncoder
@@ -19,6 +20,9 @@ DEFAULT_DIRECTIONAL_ATTENTION_MODE = "none"
 DEFAULT_DIRECTIONAL_SOFT_ACTIVATION = "relu"
 DEFAULT_DIRECTIONAL_SOFT_STRENGTH = 1.0
 DEFAULT_DIRECTIONAL_TOLERANCE = 1.0e-6
+DEFAULT_USE_GATED_ATTENTION = False
+DEFAULT_USE_QUEST = False
+QUEST_KEY_NORM_EPS = 1.0e-12
 
 
 def compute_downstream_offsets(positions: Tensor) -> Tensor:
@@ -125,6 +129,8 @@ class HydroMultiHeadAttention(nn.Module):
         directional_soft_activation: soft 惩罚函数名称；当前只支持 ``relu``。
         directional_soft_strength: soft 惩罚强度；0 表示不改变 attention scores。
         directional_tolerance: 判断同一横截面和上下游关系时使用的非负坐标容差。
+        use_gated_attention: 是否在各头聚合完成后，用当前植株的特征计算 sigmoid 门控。
+        use_quest: 是否使用 QUEST 的单位长度 Key 和原始 Query 计算注意力分数。
     """
 
     def __init__(
@@ -143,6 +149,8 @@ class HydroMultiHeadAttention(nn.Module):
         directional_soft_activation: str = DEFAULT_DIRECTIONAL_SOFT_ACTIVATION,
         directional_soft_strength: float = DEFAULT_DIRECTIONAL_SOFT_STRENGTH,
         directional_tolerance: float = DEFAULT_DIRECTIONAL_TOLERANCE,
+        use_gated_attention: bool = DEFAULT_USE_GATED_ATTENTION,
+        use_quest: bool = DEFAULT_USE_QUEST,
     ) -> None:
         super().__init__()
         if d_model % n_heads != 0:
@@ -193,6 +201,13 @@ class HydroMultiHeadAttention(nn.Module):
             condition_on_global=condition_relative_value_on_global,
         )
         self.attention_dropout = nn.Dropout(dropout)
+        self.use_quest = use_quest
+        self.output_gate = None
+        if use_gated_attention:
+            # 单个植株为每个 head 生成一个标量。训练入口在 CPU 构造模型，
+            # 保留其随机状态，避免新增投影改变后续公共层的初始权重。
+            with torch.random.fork_rng(devices=[]):
+                self.output_gate = nn.Linear(d_model, n_heads)
 
     def _split_heads(self, features: Tensor) -> Tensor:
         """将 ``[B,N,D]`` 转成 ``[B,H,N,Dh]``。"""
@@ -224,7 +239,14 @@ class HydroMultiHeadAttention(nn.Module):
         value = self._split_heads(raw_value)
 
         query, key = self.rope(query, key, positions)
-        scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(self.head_dim)
+        if self.use_quest:
+            # QUEST 只归一化旋转后的 Key，不除以 sqrt(head_dim)。低精度下
+            # 用 float32 计算单位向量，保证零 Key 也能安全处理。
+            norm_key = key.float() if key.dtype in (torch.float16, torch.bfloat16) else key
+            unit_key = F.normalize(norm_key, dim=-1, eps=QUEST_KEY_NORM_EPS).to(key.dtype)
+            scores = torch.matmul(query, unit_key.transpose(-2, -1))
+        else:
+            scores = torch.matmul(query, key.transpose(-2, -1)) / math.sqrt(self.head_dim)
 
         # 正值代表 source 位于 target 下游。soft 模式按距离降低该方向的 logit；
         # hard 模式则完全禁止该消息边。self-edge 和同一 x 横截面的边均被保留。
@@ -256,6 +278,11 @@ class HydroMultiHeadAttention(nn.Module):
         relative_value = self.relative_geometry(positions, condition)
         relative_message = torch.einsum("bhij,bhijd->bhid", dropped_attention, relative_value)
         message = content_message + relative_message
+        if self.output_gate is not None:
+            # 对同一 head 的全部通道使用同一门值。门控位于聚合之后，因此
+            # return_attention 仍返回原始 masked softmax，而不是乘门后的权重。
+            gate = torch.sigmoid(self.output_gate(hidden_states)).transpose(1, 2).unsqueeze(-1)
+            message = message * gate
 
         merged = message.transpose(1, 2).reshape(batch_size, plant_count, self.d_model)
         # attention 子层只负责输出投影。残差分支的 dropout 统一由外层 block 执行，

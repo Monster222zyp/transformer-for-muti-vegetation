@@ -1,0 +1,49 @@
+# 本文件只负责调参空间；不会修改 base.yaml 或主模型默认参数。
+# categorical 从 choices 中选择；float/int 从 low 到 high 抽样。
+# log: true 按数量级抽样，适合跨度较大的 learning_rate 和 weight_decay。
+# 如修改空间，请换一个 --output-dir；原搜索记录始终可以保留。
+
+# Transformer 特征宽度；与下面两种 n_heads 的组合均满足当前 2D RoPE 约束。
+model.d_model:
+  type: categorical
+  choices: [64, 128, 256]
+
+# 并行注意力头数量；d_model/n_heads 必须为整数，开启 RoPE 时还要能被 4 整除。
+model.n_heads:
+  type: categorical
+  choices: [4, 8]
+
+# Transformer 层数；允许浅层小模型参与竞争，提高找到高效配置的机会。
+model.n_layers:
+  type: categorical
+  choices: [1, 2, 3, 4]
+
+# 前馈子网络的宽度倍数：实际 ffn_dim = d_model * ffn_multiplier。
+ffn_multiplier:
+  type: categorical
+  choices: [2, 4]
+
+# 训练时随机丢弃特征的比例。
+model.dropout:
+  type: float
+  low: 0.0
+  high: 0.25
+
+# 每次优化器更新权重的步幅，包含 base.yaml 的 0.0003。
+training.learning_rate:
+  type: float
+  low: 0.00003
+  high: 0.001
+  log: true
+
+# 抑制过大权重的强度，包含 base.yaml 的 0.0001。
+training.weight_decay:
+  type: float
+  low: 0.000001
+  high: 0.01
+  log: true
+
+# 每个训练 batch 的样本数；大 batch 未必更优，由实际 MAPE_D 决定。
+training.batch_size:
+  type: categorical
+  choices: [16, 32, 64]

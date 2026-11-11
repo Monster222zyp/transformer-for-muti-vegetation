@@ -11,8 +11,11 @@ from .attention import (
     DEFAULT_DIRECTIONAL_SOFT_ACTIVATION,
     DEFAULT_DIRECTIONAL_SOFT_STRENGTH,
     DEFAULT_DIRECTIONAL_TOLERANCE,
+    DEFAULT_USE_GATED_ATTENTION,
+    DEFAULT_USE_QUEST,
 )
 from .coefficient_head import CoefficientHead
+from .conditional_norm import DEFAULT_USE_DERF
 from .global_encoder import GlobalEncoder
 from .plant_encoder import (
     DEFAULT_PLANT_ENCODER_HIDDEN_DIM, DEFAULT_STIFFNESS_REFERENCE_NM2, PlantEncoder,
@@ -20,12 +23,22 @@ from .plant_encoder import (
 from .transformer_block import HydroTransformerBlock
 
 
+# 缺省继续预测无量纲系数，保证旧配置和已有 v6 权重保持原来的物理含义。
+DEFAULT_PREDICT_COEFFICIENT = True
+# 训练配置、旧 checkpoint 和批量消融共用缺省值；三项都关闭时保留原模型。
+MODERN_COMPONENT_DEFAULTS = {
+    "use_gated_attention": DEFAULT_USE_GATED_ATTENTION,
+    "use_quest": DEFAULT_USE_QUEST,
+    "use_derf": DEFAULT_USE_DERF,
+}
+
+
 @dataclass(frozen=True)
 class HydroTransformerConfig:
     """HydroTransformer 的可序列化配置。
 
     默认值对应项目确认的第一版：256 维、8 heads、4 blocks、1024 维 FFN。
-    五个布尔开关允许独立进行 RoPE、relative Value 和三条全局条件路径的消融；
+    布尔开关允许独立比较 RoPE、relative Value、全局条件路径和三个新增组件；
     directional attention 字段控制下游 source 到上游 target 的消息约束。
     """
 
@@ -43,6 +56,7 @@ class HydroTransformerConfig:
     rope_base: float = 10_000.0
     log_coefficient_min: float = -5.0
     log_coefficient_max: float = 5.0
+    predict_coefficient: bool = DEFAULT_PREDICT_COEFFICIENT
     use_rope: bool = True
     use_relative_value: bool = True
     use_conditional_layernorm: bool = True
@@ -52,10 +66,13 @@ class HydroTransformerConfig:
     directional_soft_activation: str = DEFAULT_DIRECTIONAL_SOFT_ACTIVATION
     directional_soft_strength: float = DEFAULT_DIRECTIONAL_SOFT_STRENGTH
     directional_tolerance: float = DEFAULT_DIRECTIONAL_TOLERANCE
+    use_gated_attention: bool = DEFAULT_USE_GATED_ATTENTION  # 逐头缩放聚合后的注意力输出。
+    use_quest: bool = DEFAULT_USE_QUEST  # 使用单位长度 Key 计算注意力分数。
+    use_derf: bool = DEFAULT_USE_DERF  # 用逐元素 Derf 替换 LayerNorm。
 
 
 class HydroTransformer(nn.Module):
-    """预测多水草总阻力和不可直接物理解读的逐株 latent coefficient。
+    """预测逐株阻力及总阻力，可选择系数乘传统单株力或直接预测力。
 
     参数:
         config: ``HydroTransformerConfig``；省略时使用项目默认配置。
@@ -81,6 +98,10 @@ class HydroTransformer(nn.Module):
         self.config = HydroTransformerConfig(**base_values)
         cfg = self.config
 
+        # 必须显式使用布尔值；字符串 "false" 在 Python 中也为真，不能接受。
+        for name in ("predict_coefficient", *MODERN_COMPONENT_DEFAULTS):
+            if not isinstance(getattr(cfg, name), bool):
+                raise ValueError(f"{name} 必须是布尔值 true 或 false。")
         if cfg.n_layers < 1:
             raise ValueError("n_layers 必须至少为 1。")
         if cfg.log_coefficient_min >= cfg.log_coefficient_max:
@@ -114,16 +135,21 @@ class HydroTransformer(nn.Module):
                     directional_soft_activation=cfg.directional_soft_activation,
                     directional_soft_strength=cfg.directional_soft_strength,
                     directional_tolerance=cfg.directional_tolerance,
+                    use_gated_attention=cfg.use_gated_attention,
+                    use_quest=cfg.use_quest,
+                    use_derf=cfg.use_derf,
                 )
                 for _ in range(cfg.n_layers)
             ]
         )
+        # 两种模式复用同一个逐株标量头，保留参数名和形状以兼容旧系数模型权重。
+        # 标量的含义由 forward 决定：系数模式是 log(c)，直接力模式是力的未激活值。
         self.coefficient_head = CoefficientHead(cfg.d_model, cfg.coefficient_hidden_dim)
 
     def _validate_inputs(
         self,
         positions: Tensor,
-        single_drag: Tensor,
+        single_drag: Tensor | None,
         global_features: Tensor,
         plant_mask: Tensor,
     ) -> None:
@@ -132,8 +158,6 @@ class HydroTransformer(nn.Module):
         if positions.ndim != 3 or positions.shape[-1] != 2:
             raise ValueError("positions 必须是 [B,N,2]。")
         expected_plant_shape = positions.shape[:2]
-        if single_drag.shape != expected_plant_shape:
-            raise ValueError("single_drag 必须是 [B,N]，并与 positions 对齐。")
         if plant_mask.shape != expected_plant_shape or plant_mask.dtype != torch.bool:
             raise ValueError("plant_mask 必须是与 positions 对齐的 bool 张量 [B,N]。")
         if global_features.shape != (positions.shape[0], self.config.global_input_dim):
@@ -141,15 +165,19 @@ class HydroTransformer(nn.Module):
         if not torch.isfinite(global_features).all():
             raise ValueError("global_features 必须为有限数值。")
 
-        if torch.any(single_drag[plant_mask] <= 0):
-            raise ValueError("有效水草的 single_drag 必须大于 0。")
-        if torch.any(single_drag[~plant_mask] != 0):
-            raise ValueError("padding 位置的 single_drag 必须为 0。")
+        # 只有系数模式读取传统单株力；直接力模式允许 None 或数据层的零占位张量。
+        if self.config.predict_coefficient:
+            if single_drag is None or single_drag.shape != expected_plant_shape:
+                raise ValueError("single_drag 必须是 [B,N]，并与 positions 对齐。")
+            if not torch.isfinite(single_drag).all() or torch.any(single_drag[plant_mask] <= 0):
+                raise ValueError("有效水草的 single_drag 必须为有限正数且大于 0。")
+            if torch.any(single_drag[~plant_mask] != 0):
+                raise ValueError("padding 位置的 single_drag 必须为 0。")
 
     def forward(
         self,
         positions: Tensor,
-        single_drag: Tensor,
+        single_drag: Tensor | None,
         global_features: Tensor,
         plant_mask: Tensor,
         return_attention: bool = False,
@@ -161,7 +189,8 @@ class HydroTransformer(nn.Module):
 
         参数:
             positions: ``[B,N,2]``，有效植物的二维无量纲坐标。
-            single_drag: ``[B,N]``，孤立单株阻力；padding 位置应为 0。
+            single_drag: ``[B,N]``，传统孤立单株阻力（N）；系数模式必填且 padding
+                为 0。直接力模式忽略该参数，可传入 None 或全零张量。
             global_features: ``[B,3]``，标准化流速、共同角度的 sin 和 cos。
             plant_mask: ``[B,N]`` bool；``True`` 代表真实植物。
             return_attention: 是否额外返回每一层的 attention 权重。
@@ -169,8 +198,9 @@ class HydroTransformer(nn.Module):
             plant_stiffness: ``[B,N]``，每株实测 EI（N·m²），作为关键词传入。
 
         返回:
-            字典包含 ``total_drag [B]``、``coefficient [B,N]`` 和
-            ``log_coefficient [B,N]``。启用 ``return_attention`` 时还包含长度等于
+            两种模式均包含 ``total_drag [B]`` 和 ``plant_drag [B,N]``（单位 N）；
+            系数模式另含 ``coefficient [B,N]`` 和 ``log_coefficient [B,N]``。
+            启用 ``return_attention`` 时还包含长度等于
             block 数的 ``attention`` 列表，每项形状为 ``[B,H,N,N]``。
         """
 
@@ -205,21 +235,26 @@ class HydroTransformer(nn.Module):
                     return_attention=False,
                 )
 
-        raw_log_coefficient = self.coefficient_head(hidden_states)
-        log_coefficient = raw_log_coefficient.clamp(
-            min=self.config.log_coefficient_min,
-            max=self.config.log_coefficient_max,
-        )
-        # padding 的系数必须为 0；log 值本身没有物理意义，也统一归零方便保存和分析。
-        coefficient = torch.exp(log_coefficient) * mask_as_float
-        log_coefficient = log_coefficient * mask_as_float
-        total_drag = (coefficient * single_drag * mask_as_float).sum(dim=1)
+        raw_output = self.coefficient_head(hidden_states)
+        outputs: Dict[str, Union[Tensor, List[Tensor]]] = {}
+        if self.config.predict_coefficient:
+            # 原模式仍以 exp(log(c)) 保证系数为正，再乘传统单株力；截断范围只约束系数。
+            log_coefficient = raw_output.clamp(
+                min=self.config.log_coefficient_min,
+                max=self.config.log_coefficient_max,
+            )
+            coefficient = torch.exp(log_coefficient) * mask_as_float
+            outputs["coefficient"] = coefficient
+            outputs["log_coefficient"] = log_coefficient * mask_as_float
+            plant_drag = coefficient * single_drag * mask_as_float
+        else:
+            # Softplus 平滑地把任意实数转换成非负力（N），无需传统求解器或系数乘法。
+            # 不复用 log(c) 的截断范围，避免给直接预测的力强加不合理的数值上限。
+            plant_drag = nn.functional.softplus(raw_output) * mask_as_float
 
-        outputs: Dict[str, Union[Tensor, List[Tensor]]] = {
-            "total_drag": total_drag,
-            "coefficient": coefficient,
-            "log_coefficient": log_coefficient,
-        }
+        # 动态 padding 位置的力恒为零，总阻力始终是全部真实植株的力之和。
+        outputs["plant_drag"] = plant_drag
+        outputs["total_drag"] = plant_drag.sum(dim=1)
         if return_attention:
             outputs["attention"] = collected_attention
         return outputs

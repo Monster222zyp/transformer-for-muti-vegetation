@@ -404,6 +404,7 @@ class PredictionResult:
 
     metrics: dict[str, float]
     predictions: list[dict[str, Any]]
+    # 保留历史属性名；两种模式均存逐株预测力，直接力模式的系数字段为 None。
     plant_coefficients: list[dict[str, Any]]
 
 
@@ -1012,13 +1013,15 @@ def predict_dataset(
     scaler: GlobalFeatureScaler,
     device: torch.device,
 ) -> PredictionResult:
-    """评估指定索引，并保留逐样本预测和逐株 latent coefficient。"""
+    """评估指定索引，保留总力及逐株力；只有系数模式导出基准力和系数。"""
 
     loader = _make_loader(
         dataset, indices, batch_size, collate_fn, False, num_workers
     )
     model = model.to(device=device, dtype=torch.float32)
     model.eval()
+    # 普通测试模型没有 config 时沿用历史系数接口；HydroTransformer 使用保存的实际模式。
+    predict_coefficient = (resolved_model_config(model) or {}).get("predict_coefficient", True)
     prediction_rows: list[dict[str, Any]] = []
     coefficient_rows: list[dict[str, Any]] = []
     all_targets: list[float] = []
@@ -1031,7 +1034,7 @@ def predict_dataset(
             # 纯预测不需要 target 或 relative_floor，因此直接执行模型 forward。
             output = _forward_model(model, batch)
             predicted = output["total_drag"].detach().cpu()
-            coefficients = output["coefficient"].detach().cpu()
+            coefficients = output["coefficient"].detach().cpu() if predict_coefficient else None
             masks = batch["plant_mask"].detach().cpu()
             positions = batch["positions"].detach().cpu()
             single_drag = batch["single_drag"].detach().cpu()
@@ -1040,7 +1043,12 @@ def predict_dataset(
             plant_stiffness = raw_batch.get("plant_stiffness")
             targets = batch["target_drag"].detach().cpu()
             raw_targets = batch.get("raw_target_drag", targets).detach().cpu()
-            isolated = (single_drag * masks.to(single_drag.dtype)).sum(dim=1)
+            # 旧测试模型可能只有系数输出；真实模型在两种模式下均显式返回 plant_drag。
+            plant_drag = output.get("plant_drag")
+            plant_drag = (
+                plant_drag.detach().cpu() if plant_drag is not None else coefficients * single_drag
+            )
+            isolated = (single_drag * masks.to(single_drag.dtype)).sum(dim=1) if predict_coefficient else None
 
             for row_index in range(predicted.shape[0]):
                 metadata = {
@@ -1057,16 +1065,18 @@ def predict_dataset(
                 metadata["flow_speed"] = round(float(metadata["flow_speed"]), 1)
                 target_value = float(targets[row_index])
                 prediction_value = float(predicted[row_index])
-                isolated_value = float(isolated[row_index])
+                isolated_value = float(isolated[row_index]) if isolated is not None else None
                 prediction_rows.append(
                     {
                         **metadata,
                         "raw_target_drag": float(raw_targets[row_index]),
                         "target_drag": target_value,
                         "predicted_drag": prediction_value,
+                        "predict_coefficient": predict_coefficient,
                         "isolated_drag": isolated_value,
-                        "target_C": target_value / isolated_value,
-                        "predicted_C": prediction_value / isolated_value,
+                        # 直接力模式没有物理基准，不能用零占位力构造阻力比值 C。
+                        "target_C": target_value / isolated_value if isolated_value is not None else None,
+                        "predicted_C": prediction_value / isolated_value if isolated_value is not None else None,
                     }
                 )
                 valid_count = int(masks[row_index].sum().item())
@@ -1082,18 +1092,21 @@ def predict_dataset(
                             else float(metadata["angle"]),
                             "plant_stiffness_nm2": float(plant_stiffness[row_index, plant_index])
                             if plant_stiffness is not None else None,
-                            "single_drag": float(single_drag[row_index, plant_index]),
-                            "latent_coefficient": float(
-                                coefficients[row_index, plant_index]
-                            ),
+                            "predict_coefficient": predict_coefficient,
+                            "predicted_plant_drag": float(plant_drag[row_index, plant_index]),
+                            "single_drag": float(single_drag[row_index, plant_index])
+                            if predict_coefficient else None,
+                            "latent_coefficient": float(coefficients[row_index, plant_index])
+                            if coefficients is not None else None,
                         }
                     )
                 all_targets.append(target_value)
                 all_predictions.append(prediction_value)
-                all_isolated.append(isolated_value)
+                if isolated_value is not None:
+                    all_isolated.append(isolated_value)
 
     metrics = compute_regression_metrics(
-        all_targets, all_predictions, all_isolated
+        all_targets, all_predictions, all_isolated if predict_coefficient else None
     )
     return PredictionResult(metrics, prediction_rows, coefficient_rows)
 
@@ -1116,14 +1129,17 @@ def write_prediction_result(
     output_dir: str | Path,
     prefix: str,
 ) -> None:
-    """把指标、逐样本预测和逐株系数写入 artifacts。"""
+    """把指标、总力和逐株结果写入 artifacts；直接力模式使用 plant_forces 文件名。"""
 
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     _write_json(destination / f"{prefix}_metrics.json", result.metrics)
     _write_csv(destination / f"{prefix}_predictions.csv", result.predictions)
+    # 默认保留历史系数文件名；直接力结果用独立名称和 predicted_plant_drag 列表达单位 N。
+    predict_coefficient = result.predictions[0].get("predict_coefficient", True)
+    plant_suffix = "plant_coefficients" if predict_coefficient else "plant_forces"
     _write_csv(
-        destination / f"{prefix}_plant_coefficients.csv",
+        destination / f"{prefix}_{plant_suffix}.csv",
         result.plant_coefficients,
     )
 

@@ -15,6 +15,11 @@ from model.models import (
 from model.training.config import load_config
 
 
+MODERN_TEST_SWITCHES = ("use_gated_attention", "use_quest", "use_derf")
+MODERN_TEST_CASES = tuple((key,) for key in MODERN_TEST_SWITCHES) + (MODERN_TEST_SWITCHES,)
+MODERN_TEST_SEED = 21
+
+
 def _small_model(**overrides) -> HydroTransformer:
     """构建测试专用的小模型，降低测试时间但保留所有结构路径。"""
 
@@ -150,6 +155,49 @@ def test_attention_message_has_only_one_residual_dropout_location():
     assert hasattr(block.attention, "attention_dropout")
     assert not hasattr(block.attention, "output_dropout")
     assert hasattr(block, "residual_dropout")
+
+
+@pytest.mark.parametrize("enabled", MODERN_TEST_CASES)
+def test_modern_components_keep_shared_initialization_and_hard_mask(enabled):
+    """新增开关可独立或同时启用；公共初始化、硬掩码与反向传播保持有效。"""
+    torch.manual_seed(MODERN_TEST_SEED)
+    original = _small_model(directional_attention_mode="hard")
+    torch.manual_seed(MODERN_TEST_SEED)
+    model = _small_model(directional_attention_mode="hard", **dict.fromkeys(enabled, True))
+    # 新增投影和 Derf 标量可增加参数，已有参数的初值仍应一致。
+    variant_state = model.state_dict()
+    for name, value in original.state_dict().items():
+        torch.testing.assert_close(variant_state[name], value, rtol=0, atol=0)
+    for block in model.blocks:
+        assert (block.attention.output_gate is not None) == ("use_gated_attention" in enabled)
+        assert block.attention.use_quest == ("use_quest" in enabled)
+        assert hasattr(block.norm1.norm, "shift") == ("use_derf" in enabled)
+        assert hasattr(block.norm2.norm, "shift") == ("use_derf" in enabled)
+
+    batch = _make_batch()
+    positions, _, _, plant_mask = batch
+    # 让系数头产生实际梯度，再检查注意力和新增参数能否参与学习。
+    _make_coefficients_nontrivial(model)
+    outputs = _physical_forward(model, *batch, return_attention=True)
+    disallowed = (
+        (compute_downstream_offsets(positions) > model.config.directional_tolerance)
+        | ~plant_mask[:, :, None] | ~plant_mask[:, None, :]
+    )
+    for layer in outputs["attention"]:
+        assert torch.count_nonzero(layer.masked_select(disallowed[:, None, :, :])) == 0
+    assert torch.count_nonzero(outputs["plant_drag"][~plant_mask]) == 0
+    assert torch.isfinite(outputs["total_drag"]).all()
+    outputs["total_drag"].sum().backward()
+    block = model.blocks[0]
+    parameters = {"use_quest": block.attention.key_projection.weight}
+    if block.attention.output_gate is not None:
+        parameters["use_gated_attention"] = block.attention.output_gate.weight
+    if "use_derf" in enabled:
+        parameters["use_derf"] = block.norm1.norm.alpha
+    for key in enabled:
+        gradient = parameters[key].grad
+        assert gradient is not None and torch.isfinite(gradient).all()
+        assert torch.count_nonzero(gradient) > 0
 
 
 def test_relative_position_uses_source_minus_target_direction():

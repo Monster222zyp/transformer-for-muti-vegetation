@@ -68,7 +68,7 @@ from matplotlib import pyplot as plt
 # 复用原图的唯一排序定义，使新旧图上同一横坐标始终对应同一个样本。
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-from model.training.visualization import sort_drag_predictions
+from model.training.visualization import sort_drag_predictions, uses_physics_baseline
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -171,7 +171,9 @@ def draw_plot(rows: list[dict[str, object]], arguments: argparse.Namespace, png:
     mean = np.array([row["experiment_mean_N"] for row in rows])
     sd = np.array([row["experiment_sd_N"] for row in rows])
     predicted = np.array([float(row["predicted_drag"]) for row in rows])
-    isolated = np.array([float(row["isolated_drag"]) for row in rows])
+    # 直接力模式的 CSV 不包含有效传统基准力，全图和细节图均只展示实验与预测。
+    use_baseline = uses_physics_baseline(rows)
+    isolated = np.array([float(row["isolated_drag"]) for row in rows]) if use_baseline else None
     with plt.rc_context(style):
         figure, axis = plt.subplots(figsize=(arguments.width, arguments.height))
         try:
@@ -186,7 +188,7 @@ def draw_plot(rows: list[dict[str, object]], arguments: argparse.Namespace, png:
                       markersize=arguments.marker_size, linewidth=arguments.line_width,
                       markeredgewidth=0.0,
                       label="模型预测", zorder=3)
-            if not detail:
+            if not detail and use_baseline:
                 axis.plot(x, isolated, "o-", color=COLORS["isolated"],
                           markersize=arguments.marker_size, linewidth=arguments.line_width,
                           markeredgewidth=0.0, label="单株阻力叠加基线", zorder=2)
@@ -203,7 +205,7 @@ def draw_plot(rows: list[dict[str, object]], arguments: argparse.Namespace, png:
             # 手动指定图例次序，以实验、预测、基线的顺序与原图对应。
             handles, labels = axis.get_legend_handles_labels()
             legend_by_label = dict(zip(labels, handles))
-            legend_order = ("实验均值 ± 1 SD（n=2）", "模型预测") if detail else (
+            legend_order = ("实验均值 ± 1 SD（n=2）", "模型预测") if detail or not use_baseline else (
                 "实验均值 ± 1 SD（n=2）", "模型预测", "单株阻力叠加基线")
             axis.legend([legend_by_label[label] for label in legend_order], legend_order,
                         loc="upper left", framealpha=0.95, markerscale=1.8)
@@ -283,7 +285,7 @@ def main() -> None:
         **image_summary, "detail_image": detail_summary,
         "parameters": {key: str(value) if isinstance(value, Path) else value for key, value in vars(arguments).items()},
         "uncertainty_definition": "两轮独立实验 FX_0 的均值 ±1 个样本SD，ddof=1，n=2；SD=abs(F1-F2)/sqrt(2)",
-        "sort_order": ["isolated_drag", "target_drag", "source_index"],
+        "sort_order": (["isolated_drag"] if uses_physics_baseline(rows) else []) + ["target_drag", "source_index"],
         "fold_counts": dict(Counter(str(row["fold"]) for row in rows)),
         "angle_counts": dict(Counter(str(row["angle"]) for row in rows)),
         "sd_range_N": [min(row["experiment_sd_N"] for row in rows), max(row["experiment_sd_N"] for row in rows)],

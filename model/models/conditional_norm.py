@@ -2,7 +2,13 @@
 
 from typing import Tuple
 
+import torch
 from torch import Tensor, nn
+
+
+DEFAULT_USE_DERF = False
+DERF_INITIAL_SCALE = 0.5
+DERF_INITIAL_SHIFT = 0.0
 
 
 class FeatureWiseLinearModulation(nn.Module):
@@ -44,14 +50,34 @@ class FeatureWiseLinearModulation(nn.Module):
         return (1.0 + gamma) * features + beta
 
 
+class DynamicErf(nn.Module):
+    """用 Derf 的逐元素平滑变换替换依赖输入统计量的归一化。
+
+    feature_dim 是特征最后一维的大小。缩放和平移在 erf 前各使用一个共享
+    标量，在 erf 后各使用一个逐特征向量。
+    """
+
+    def __init__(self, feature_dim: int) -> None:
+        super().__init__()
+        self.alpha = nn.Parameter(torch.tensor(DERF_INITIAL_SCALE))
+        self.shift = nn.Parameter(torch.tensor(DERF_INITIAL_SHIFT))
+        self.weight = nn.Parameter(torch.ones(feature_dim))
+        self.bias = nn.Parameter(torch.zeros(feature_dim))
+
+    def forward(self, features: Tensor) -> Tensor:
+        """变换最后一维为 feature_dim 的张量，返回相同形状的特征。"""
+        return self.weight * torch.erf(self.alpha * features + self.shift) + self.bias
+
+
 class ConditionalLayerNorm(nn.Module):
-    """先做 LayerNorm，再根据全局条件执行零初始化的 FiLM。
+    """先做 LayerNorm 或 Derf，再根据全局条件执行零初始化的 FiLM。
 
     参数:
         feature_dim: Transformer 隐藏向量维度。
         condition_dim: 全局条件向量维度。
-        enabled: 为 ``False`` 时退化为普通 LayerNorm，用于消融实验。
+        enabled: 是否启用 FiLM；关闭时只执行选定的归一化或 Derf 变换。
         eps: LayerNorm 防止除零所用的小常数。
+        use_derf: 是否用 Derf 替换 LayerNorm，独立于 FiLM 的开关。
     """
 
     def __init__(
@@ -60,10 +86,11 @@ class ConditionalLayerNorm(nn.Module):
         condition_dim: int,
         enabled: bool = True,
         eps: float = 1e-5,
+        use_derf: bool = DEFAULT_USE_DERF,
     ) -> None:
         super().__init__()
         self.enabled = enabled
-        self.norm = nn.LayerNorm(feature_dim, eps=eps)
+        self.norm = DynamicErf(feature_dim) if use_derf else nn.LayerNorm(feature_dim, eps=eps)
         # 无论当前消融实验是否启用 Conditional LayerNorm，都实例化同一个 FiLM。
         # 这样开关不会改变后续层消耗随机数的顺序；使用相同 seed 构造的不同消融模型，
         # 其公共参数便具有完全相同的初始值，比较结果不会混入初始化差异。

@@ -18,7 +18,7 @@
 | `output/` | 当前 84 个样本 × 2 张图，共 168 张解释图 |
 | `output.zip` | 当前解释图目录的压缩归档 |
 
-## 逐株 coefficient 绘图
+## 逐株 coefficient 或预测力绘图
 
 先检查并修改 `config.yaml` 中的绝对路径，确保输出目录只用于本次绘图：
 
@@ -33,6 +33,8 @@ python visualization/plot_plant_coefficients.py `
 - `*_gaussian_influence.png`：把离散值用 Gaussian 核扩散成连续影响图，方便观察空间模式。
 
 Gaussian 图是视觉插值，不代表水槽中被直接测量的连续力场。`latent_coefficient` 也不是实测逐株阻力。
+
+当 checkpoint 的 `model.predict_coefficient=false` 时，脚本自动切换为逐株预测力：点图名为 `*_point_forces.png`，点图和 Gaussian 图的色条使用 N 单位；不读取物理配置，不调用传统求解器。开关来自模型 checkpoint，无需在绘图配置重复填写。直接力模式仍只有总力监督，逐株值是模型分配的贡献。总力 CSV 的切图和实验误差棒脚本也会识别 `predict_coefficient` 字段，省略无效的传统基线。
 
 脚本按当前模型接口传入逐株角度 `plant_angles` 和实测弯曲刚度 `plant_stiffness`（EI，单位 N·m²），并与模型使用相同的 CPU/CUDA 设备。两项属性来自 JSONL 中的逐株记录，不需要重新训练模型。
 

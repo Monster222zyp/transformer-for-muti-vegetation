@@ -12,6 +12,8 @@ from typing import Any
 
 import torch
 
+from ..models.model import MODERN_COMPONENT_DEFAULTS
+
 
 # version 6 使用逐株角度/EI 编码器，并以流速及角度 sin/cos 作全局条件。
 # 共享 Token 的旧权重与新架构不相容，训练和评估均拒绝，不做静默部分加载。
@@ -26,6 +28,8 @@ LEGACY_DIRECTIONAL_ATTENTION_DEFAULTS = {
     "directional_soft_strength": 1.0,
     "directional_tolerance": 1.0e-6,
 }
+# 旧 v6 checkpoint 的输出头始终预测系数；不能被静默解释为直接预测 N 单位的力。
+LEGACY_PREDICTION_DEFAULTS = {"predict_coefficient": True}
 
 
 def resolved_model_config(model: torch.nn.Module) -> dict[str, Any] | None:
@@ -70,6 +74,9 @@ def validate_checkpoint_model_config(
     # 老架构已经在上面拒绝，因此这里不会把旧 Token 权重伪装成新编码器权重。
     normalized_expected = dict(expected)
     for key, default_value in LEGACY_DIRECTIONAL_ATTENTION_DEFAULTS.items():
+        normalized_expected.setdefault(key, default_value)
+    # 缺少新增开关的 v6 模型按原架构解释，不能加载进开启组件的实例。
+    for key, default_value in {**LEGACY_PREDICTION_DEFAULTS, **MODERN_COMPONENT_DEFAULTS}.items():
         normalized_expected.setdefault(key, default_value)
 
     if normalized_expected != actual:

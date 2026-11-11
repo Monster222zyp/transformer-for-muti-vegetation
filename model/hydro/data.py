@@ -20,6 +20,8 @@ from .physics import PhysicalConfig, load_physical_config
 # 所有可选参数的默认值集中硬编码在代码开头，命令行或调用方仍可显式覆盖。
 DEFAULT_TENSOR_DTYPE = torch.float32
 DEFAULT_NEGATIVE_TARGET_POLICY = "clamp_to_zero"
+DEFAULT_PREDICT_COEFFICIENT = True  # 旧调用默认加载传统单株力，直接力模式由模型配置显式关闭。
+UNUSED_SINGLE_DRAG = 0.0  # 直接力模式的接口占位值，单位 N，不代表传统求解结果。
 DATASET_SCHEMA_VERSION = 3
 SUPPORTED_DATASET_SCHEMA_VERSIONS = (1, 2, 3)  # v3 在 v2 连续坐标契约上新增逐株 EI。
 LEGACY_DEFAULT_PLANT_STIFFNESS = 1.0  # 未迁移的 v1/v2 数据仅在内存中补 EI=1 N·m²。
@@ -114,7 +116,9 @@ class HydroDataset(Dataset[dict[str, Any]]):
         dtype: 模型浮点张量类型，默认值为代码开头的 ``torch.float32``。
         negative_target_policy: 负标签处理策略；当前只支持 ``clamp_to_zero``。
         physical_config: 物理配置路径、配置字典、已解析对象或 ``None``；``None``
-            会读取 ``model/configs/physical.yaml``。
+            在系数模式会读取 ``model/configs/physical.yaml``，直接力模式忽略此参数。
+        predict_coefficient: 是否为系数预测加载传统单株力；False 时不读取物理配置，
+            不调用传统力求解器，single_drag 仅保留为全零接口占位张量。
 
     注意：
         schema3 的 stiffness 为有限正数 EI（N·m²）；历史 v1/v2 在内存中补 1。
@@ -128,6 +132,7 @@ class HydroDataset(Dataset[dict[str, Any]]):
         dtype: torch.dtype = DEFAULT_TENSOR_DTYPE,
         negative_target_policy: str = DEFAULT_NEGATIVE_TARGET_POLICY,
         physical_config: str | Path | dict[str, Any] | PhysicalConfig | None = None,
+        predict_coefficient: bool = DEFAULT_PREDICT_COEFFICIENT,
     ) -> None:
         # 先校验训练策略，使配置拼写错误不会被后续路径错误掩盖。
         if negative_target_policy not in SUPPORTED_NEGATIVE_TARGET_POLICIES:
@@ -137,10 +142,14 @@ class HydroDataset(Dataset[dict[str, Any]]):
                 f"当前允许值：{supported}。"
             )
 
+        if not isinstance(predict_coefficient, bool):
+            raise ValueError("predict_coefficient 必须是布尔值 true 或 false。")
         self.dataset_path = Path(dataset_path).resolve()
         self.dtype = dtype
         self.negative_target_policy = negative_target_policy
-        self.physical_config = load_physical_config(physical_config)
+        self.predict_coefficient = predict_coefficient
+        # 必须在加载物理 YAML 前分支，否则关闭开关仍会要求求解参数或触发求解。
+        self.physical_config = load_physical_config(physical_config) if predict_coefficient else None
         self.samples = self._load_samples()
 
     def _load_samples(self) -> list[dict[str, Any]]:
@@ -320,11 +329,12 @@ class HydroDataset(Dataset[dict[str, Any]]):
                     positions.append((x_coordinate, y_coordinate))
                     plant_angles.append(plant_angle)
                     plant_stiffness.append(stiffness)
-                    # 物理层与网络使用同一株 EI；version1 表保留原含义，忽略附加 EI。
+                    # 只在系数模式计算基准力；直接力模式保留零占位，镜像增强也会跳过求解。
+                    # 两种模式均继续把真实 EI 交给网络作为输入。
                     single_drag_values.append(
                         self.physical_config.single_drag_for_angle(
                             plant_angle, flow_speed, stiffness=stiffness,
-                        )
+                        ) if self.physical_config is not None else UNUSED_SINGLE_DRAG
                     )
 
                 occupied_grid_indices = [
@@ -416,7 +426,7 @@ class MirrorTrainingDataset(Dataset[dict[str, Any]]):
                     index -= dataset.cumulative_sizes[part - 1]
                 dataset = dataset.datasets[part]
             else:
-                # 简化测试 Dataset 没有物理配置；保持其提供的 single_drag。
+                # 直接力模式和简化测试 Dataset 没有物理配置，镜像不调用传统求解器。
                 return getattr(dataset, "physical_config", None)
 
     def __getitem__(self, index: int) -> dict[str, Any]:

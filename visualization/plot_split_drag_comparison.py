@@ -41,7 +41,7 @@ DEFAULT_OUTPUT_DIR = REPOSITORY_ROOT / "visualization"
 DEFAULT_TITLE = "Fold 0 test drag comparison"
 DEFAULT_DPI = 180
 
-from model.training.visualization import sort_drag_predictions
+from model.training.visualization import sort_drag_predictions, uses_physics_baseline
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -247,7 +247,8 @@ def plot_segment(
     x_values = list(range(start_index + 1, end_index + 1))
     target_drag = [float(row["target_drag"]) for row in rows]
     predicted_drag = [float(row["predicted_drag"]) for row in rows]
-    isolated_drag = [float(row["isolated_drag"]) for row in rows]
+    # 直接力 CSV 的 isolated_drag 为空，按记录中的模式跳过基线读取和绘制。
+    use_baseline = uses_physics_baseline(rows)
 
     # 图片宽度随当前分段的样本数变化，并沿用原始对比图的绘图风格。
     figure_width = min(18.0, max(10.0, len(rows) * 0.08))
@@ -268,14 +269,15 @@ def plot_segment(
         marker="o",
         markersize=2.5,
     )
-    axis.plot(
-        x_values,
-        isolated_drag,
-        label="isolated_drag",
-        linewidth=1.4,
-        marker="o",
-        markersize=2.5,
-    )
+    if use_baseline:
+        axis.plot(
+            x_values,
+            [float(row["isolated_drag"]) for row in rows],
+            label="isolated_drag",
+            linewidth=1.4,
+            marker="o",
+            markersize=2.5,
+        )
 
     # 每一张图拥有独立的 axis，因此 Matplotlib 会针对本段数据自动计算纵轴范围。
     axis.set_title(

@@ -16,6 +16,8 @@ rotated_plots*/**/*.csv
 
 artifacts/
 
-dataset.jsonl
+# dataset 数据文件与本地文档独立保存，生成数据和文档继续保留在本机。
+dataset*.jsonl
+/文档/
 
 input.csv

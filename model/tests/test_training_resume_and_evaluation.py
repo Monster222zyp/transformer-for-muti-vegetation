@@ -536,10 +536,10 @@ def test_checkpoint_validates_complete_model_config(tmp_path: Path) -> None:
         load_checkpoint(checkpoint_path, mismatched)
 
 
-def test_legacy_v4_checkpoint_defaults_to_none_directional_attention(
+def test_legacy_checkpoint_defaults_to_none_directional_attention_and_modern_components(
     tmp_path: Path,
 ) -> None:
-    """新增方向字段前的 v4 权重可按 none 推理，但不能载入 soft/hard 模型。"""
+    """旧权重按缺省结构恢复，方向或新组件的开关变化会被配置校验拒绝。"""
 
     none_model = HydroTransformer(**SMALL_MODEL_CONFIG)
     legacy_model_config = resolved_model_config(none_model)
@@ -549,10 +549,13 @@ def test_legacy_v4_checkpoint_defaults_to_none_directional_attention(
         "directional_soft_activation",
         "directional_soft_strength",
         "directional_tolerance",
+        "use_gated_attention",
+        "use_quest",
+        "use_derf",
     ):
         legacy_model_config.pop(field_name)
 
-    checkpoint_path = tmp_path / "legacy_v4_without_directional_attention.pt"
+    checkpoint_path = tmp_path / "legacy_without_optional_components.pt"
     save_checkpoint(
         checkpoint_path,
         {
@@ -573,6 +576,12 @@ def test_legacy_v4_checkpoint_defaults_to_none_directional_attention(
             directional_attention_mode=directional_mode,
         )
         with pytest.raises(ValueError, match="directional_attention_mode"):
+            load_checkpoint(checkpoint_path, incompatible_model)
+
+    # QUEST 不新增权重，仍需依靠配置阻止旧 checkpoint 被错误地按新公式恢复。
+    for switch in ("use_gated_attention", "use_quest", "use_derf"):
+        incompatible_model = HydroTransformer(**SMALL_MODEL_CONFIG, **{switch: True})
+        with pytest.raises(ValueError, match=switch):
             load_checkpoint(checkpoint_path, incompatible_model)
 
 

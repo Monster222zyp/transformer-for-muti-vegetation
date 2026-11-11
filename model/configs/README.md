@@ -1,6 +1,19 @@
 # 模型配置、角度/EI 编码与物理默认力
 
-`base.yaml` 决定运行模式、数据路径、网络和训练参数。`physical.yaml` 决定孤立一株水草的理论默认力，两者通过 `data.physics_config_path` 关联。训练入口是 `python -m model.train`，评估入口是 `python -m model.evaluate`。
+`base.yaml` 决定运行模式、数据路径、网络和训练参数。`model.predict_coefficient` 默认为 `true`，预测系数并乘传统单株力；设为 `false` 时直接预测逐株力（N）并求和。只有系数模式使用 `physical.yaml`，通过 `data.physics_config_path` 指定。训练入口是 `python -m model.train`，评估入口是 `python -m model.evaluate`。
+
+```yaml
+model:
+  # false 直接预测力；true 恢复原有的 c 系数模式。
+  predict_coefficient: false
+data:
+  # 直接力模式完全忽略此字段，可以为 null。
+  physics_config_path: null
+```
+
+开关必须使用 YAML 布尔值 `true/false`，不能写字符串 `"false"`、数字或 `null`。关闭后训练、镜像增强、评估和逐株解释均不加载物理配置、不调用传统求解器。逐株输出经 Softplus（平滑转换为非负数的函数）得到 N 单位的力；总力是有效植株的力之和，补齐位置为零。角度、EI、流速、位置仍进入网络，训练目标仍为实验总力。
+
+直接力结果写入 `*_plant_forces.csv` 的 `predicted_plant_drag` 列；依赖传统力的 `C`（总力与孤立单株力之和的比值）字段留空，C 误差指标记为 NaN，基线图跳过。总力指标和模型图照常生成。checkpoint 自动保存输出模式，评估按其恢复；旧 v6 缺省为 `true`，不允许跨模式加载。直接力模式没有逐株实测标签监督，逐株值是由总力训练得到的贡献分配。
 
 `output.drag_parity_axis_mode` 控制训练结束后的预测—实测散点图：默认 `independent` 按每张图自己的实测与预测值取范围，避免 baseline（逐株阻力相加的对照预测）过大时压缩模型散点；`shared` 则让两张图共用范围。两种模式的图内 x、y 都保持同范围、等比例并显示 `y=x` 参考线，不裁剪数据。命令行 `--drag-parity-axis-mode shared` 可以覆盖 YAML，实际模式写入配置快照。独立范围下需结合坐标刻度与误差指标比较两图。
 
@@ -8,8 +21,51 @@
 
 ## base.yaml 中的输入与网络参数
 
+### Transformer 新组件
+
+以下开关默认都是 `false`，可以独立开启，也可以组合使用。三个开关会写进 checkpoint，评估时会按保存的结构恢复。
+
+| YAML 配置 | 开启后的行为 |
+|---|---|
+| `model.use_gated_attention` | 每株水草为每个注意力头生成一个 sigmoid 门值，缩放聚合后的内容消息和成对几何消息 |
+| `model.use_quest` | 将 RoPE 旋转后的 Key 缩放为单位向量，保留 Query 的长度，用两者的点积打分 |
+| `model.use_derf` | 用逐元素 Dynamic erf 替换 LayerNorm，保留由 `use_conditional_layernorm` 控制的 FiLM |
+
+在仓库根目录生成或运行新组件的消融批次：
+
+```powershell
+# 生成各工况 YAML、公共划分及比较表，便于先检查计划。
+python -m model.run_ablation --suite modern --dry-run
+
+# 按原计划训练；再次执行时跳过已完整完成的工况。
+python -m model.run_ablation --suite modern
+```
+
+`modern` 实验组沿用 `sample` 和 `plant_count` 两种划分。它先运行原有的 18 个工况，再追加两种划分各七种新组件组合，共 32 个工况。三个新组件全关闭的原模型与原有工况重合，只运行一次。同一划分下所有算法和组件组合共享训练、验证和测试索引。
+
+默认输出到仓库同级的 `ablation_modern_with_baselines`，可用 `--output-dir` 指定其他目录。此目录用于新的 32 工况计划；旧版 `model/plant_count` 计划保存在原目录中。默认五折交叉验证加一次全量重训，共执行 192 次模型训练。
+
+`artifacts` 中按指标生成 `comparison_MAPE_D.png`、`comparison_RMSE_D.png`、`comparison_MAE_D.png`、`comparison_sMAPE_D.png` 和 `comparison_R2.png`。每张图左侧是 sample，右侧是 plant_count，同一行对应同一配置。两侧共享刻度；R² 出现负值时使用统一的较低中轴基准，刻度和柱端都标注实际值。尚未完成或无定义的指标以空缺显示。
+
+默认的 `legacy` 实验组继续使用原有矩阵。对已有历史批次可用 `--summarize-only` 重建比较表；用新代码重新训练时，请用 `--output-dir` 指定新批次目录，便于按代码版本保留结果。
+
+### 传统基线与数据输入
+
+`baselines` 节点定义 MLP、Ridge、SVR、Random Forest 的独立参数，批量入口
+`python -m model.run_ablation` 会自动运行它们，不需要额外添加消融开关。每种分组方式
+各运行一次 baseline，与五个 Transformer 工况共同读取同一份公共划分。输入为
+37×6+1=223 列：每格点的有无标记、真实 x/y、角度 sin/cos、log(EI/EI_ref)，再加真实流速。
+`EI_ref` 使用 `model.stiffness_reference_nm2`，不从验证或测试数据拟合。
+
+MLP 的 `max_iter` 是训练迭代预算上限，同时受 `training.max_epochs` 限制；内部
+`early_stopping` 必须为 false，避免 sklearn 再次随机划分验证集。目标标准化只用 train
+统计，SVR 的 epsilon 因而是标准化后的容忍量，不是 N。`training.mirror_augmentation`
+对所有算法一致生效，只增强 train。设置 `baselines.write_plots=false` 可省略 baseline
+及批次的图片，预测 CSV、指标 JSON 和比较表照常保存。
+
 | 参数 | 默认值 | 含义 |
 |---|---:|---|
+| `model.predict_coefficient` | `true` | 是否预测 c 系数；`false` 时直接预测 N 单位单株力并停用传统求解器 |
 | `model.global_input_dim` | 3 | 全局输入 `[标准化 U, sin(A), cos(A)]` 的维数 |
 | `model.global_hidden_dim` | 64 | 现有 `GlobalEncoder` 全连接网络的中间维数 |
 | `model.plant_encoder_hidden_dim` | 128 | 逐株角度/EI 编码网络的中间维数 |
@@ -29,7 +85,7 @@
 
 ## 默认力与转盘角
 
-默认力是 `seagrass_drag` 根据叶片变形计算的理论参考阻力，单位 N；它不是实验标签。网络输出逐株修正系数，总阻力等于各株 `默认力 × 修正系数` 之和。实验标签仍为 JSONL 的 `measurements.FX_0`，训练使用原有的非负截断策略。
+本节及物理参数说明适用于 `predict_coefficient=true`。默认力是 `seagrass_drag` 根据叶片变形计算的理论参考阻力，单位 N；它不是实验标签。网络输出逐株修正系数，总阻力等于各株 `默认力 × 修正系数` 之和。实验标签仍为 JSONL 的 `measurements.FX_0`，训练使用原有的非负截断策略。
 
 JSONL 的 angle 是转盘角 A。每株默认有相隔 120° 的三列叶片，传给求解器的相对来流角固定按以下顺序排列：
 
@@ -72,7 +128,7 @@ schema v3 要求每株显式填写正且有限的 `stiffness`；缺失、零、�
 
 当前 `datasets/` 递归全部 10 份 JSONL 和根目录 `dataset.jsonl` 已迁移为 v3，每株统一填 `1.0 N·m²`。`Experiment/output/dataset.jsonl` 与 `visualization/dataset_0.4.jsonl` 保留原字节。历史统一赋值用于明确格式，不能让网络学到跨 EI 规律，后续需要不同实测 EI 的训练数据。
 
-训练镜像增强保留 EI，并重建镜像角的逐株特征、全局 sin/cos 和物理默认力。原求解器不保证 `F(A)=F(-A)`，不能只改角度而沿用原默认力。验证集和测试集不进行镜像增强。
+训练镜像增强保留 EI，并重建镜像角的逐株特征与全局 sin/cos。系数模式还重新计算物理默认力，因为原求解器不保证 `F(A)=F(-A)`；直接力模式跳过该求解，保持零占位张量。验证集和测试集不进行镜像增强。
 
 新模型使用 checkpoint 版本 6。checkpoint 是保存权重、输入结构、标准化统计和物理参数的模型状态文件；训练恢复与评估拒绝旧版本，需要重新训练。历史数据的 v1/v2 读取兼容不等于旧权重兼容。评估恢复 checkpoint 中的完整物理配置，不因磁盘上的 YAML 后续改动而改变已训练模型的含义。
 
