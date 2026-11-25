@@ -25,7 +25,8 @@ def predict_drag(
 ) -> DragResult:
     """根据几何、材料和水流输入预测阻力，返回总力及变形/收敛诊断。
 
-    cylinder_diameter_m/cylinder_height_m: 圆柱支撑的直径/高度（m），允许零尺寸。
+    cylinder_diameter_m/cylinder_height_m: 圆柱支撑的直径/浸水长度（m），允许零尺寸。
+    cylinder_height_m 仅计受水部分；项目实测值由physical.yaml配置。
     young_modulus_pa: 叶片杨氏模量（Pa）；blade_length_m/thickness_m/height_m:
     叶片长度/厚度/高度（m），其中 height 是原 MATLAB 的 h，而非覆盖总高度。
     flow_velocity_m_s: 非负水流速度（m/s）；initial_angles_deg: 每列安装角度（度）。

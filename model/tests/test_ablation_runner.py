@@ -23,9 +23,10 @@ TEST_FOLDS = 2
 TEST_MAX_EPOCHS = 1
 TEST_MISSING_MAPE = float("nan")
 TEST_R2 = -0.25  # 合法负 R² 必须保留，不能误当作缺失值。
-TEST_CASE_COUNT = 18
-TEST_COEFFICIENT_CASE_COUNT = 8
-TEST_BASELINE_MAPES = {"mlp": 8.0, "ridge": 9.0, "svr": 10.0, "random_forest": 11.0}
+TEST_CASE_COUNT = 26
+TEST_COEFFICIENT_CASE_COUNT = 10
+TEST_BASELINE_MAPES = {"mlp": 8.0, "ridge": 9.0, "svr": 10.0, "random_forest": 11.0,
+                       "sonnenwald_2019": 12.0, "etminan_2017": 13.0, "liu_wang_2024": 14.0}
 TEST_FAILURE_EXIT_CODE = 7
 TEST_DIRECT_FORCE_MAPE = 7.0  # 用独立分数验证直接力工况进入汇总，不与系数基准并列最优。
 TEST_SWITCH_COMBINATIONS = {
@@ -37,7 +38,7 @@ TEST_FIXED_MODEL_SWITCHES = (
 )
 TEST_MODERN_SWITCHES = ("use_gated_attention", "use_quest", "use_derf")
 TEST_MODERN_SPLIT_MODES = ("sample", "plant_count")
-TEST_MODERN_CASE_COUNT = 32
+TEST_MODERN_CASE_COUNT = 40
 TEST_PLANT_COUNTS = (1, 1, 2, 2, 3, 3, 4, 4)
 TEST_MODEL_IDS = (1, 2, 1, 3, 2, 4, 3, 4)  # 刻意让两种分组方式产生不同的公共索引。
 
@@ -129,6 +130,7 @@ def test_all_eighteen_configs_and_metric_summary(tmp_path: Path, monkeypatch: py
         assert all(config["model"][key] is False for key in TEST_MODERN_SWITCHES)
         # 去掉三个实验开关、划分方式和产物路径，剩余配置必须逐项相同。
         normalized = copy.deepcopy(config)
+        assert normalized["model"].pop("shared_coefficient") is spec["case_id"].endswith("__shared_coefficient")
         normalized.pop("estimator")
         for key in ("use_rope", "use_relative_value", "predict_coefficient"):
             normalized["model"].pop(key)
@@ -148,7 +150,7 @@ def test_all_eighteen_configs_and_metric_summary(tmp_path: Path, monkeypatch: py
     assert sum(row["predict_coefficient"] == "False" for row in rows) == TEST_CASE_COUNT - TEST_COEFFICIENT_CASE_COUNT
     assert sum(row["predict_coefficient"] == "True" for row in rows) == TEST_COEFFICIENT_CASE_COUNT
     assert all(float(row["R2"]) == TEST_R2 for row in rows)
-    assert sum(row["MAPE_D"] == "" for row in rows) == 4
+    assert sum(row["MAPE_D"] == "" for row in rows) == 6
     assert {float(row["MAPE_D"]) for row in rows if row["MAPE_D"]} == {5.0, 6.0, TEST_DIRECT_FORCE_MAPE, *TEST_BASELINE_MAPES.values()}
     assert sum(row["best_MAPE_D_in_split"] == "True" for row in rows) == 2
     comparison = (root / "comparison.md").read_text(encoding="utf-8")

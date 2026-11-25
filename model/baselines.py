@@ -24,6 +24,9 @@ from torch.utils.data import Subset
 
 from .hydro.data import HydroDataset, MirrorTrainingDataset
 from .hydro.geometry import POINT_COUNT, build_hex_coordinates
+from .hydro.rigid_cylinder_baselines import (
+    FORMULA_VERSION, MODEL_DOIS, RIGID_BASELINE_NAMES, RigidCylinderRegressor, resolve_rigid_config,
+)
 from .training.metrics import compute_metrics_by_flow_speed, compute_regression_metrics
 from .training.visualization import (
     write_drag_comparison_by_flow_speed_plot,
@@ -33,13 +36,17 @@ from .training.visualization import (
 
 
 # 所有格式、容差及固定特征定义集中在顶部；模型超参数默认值见 training/config.py。
-BASELINE_NAMES = ("mlp", "ridge", "svr", "random_forest")
+LEARNED_BASELINE_NAMES = ("mlp", "ridge", "svr", "random_forest")
+BASELINE_NAMES = (*LEARNED_BASELINE_NAMES, *RIGID_BASELINE_NAMES)
 BASELINE_BUNDLE_VERSION = 1
 FEATURE_SCHEMA_VERSION = 1
 PLANT_FEATURE_NAMES = ("occupied", "x", "y", "angle_sin", "angle_cos", "log_relative_ei")
 FEATURE_COUNT = POINT_COUNT * len(PLANT_FEATURE_NAMES) + 1
 GRID_ROTATION_STEP_DEGREES = 60.0
 GRID_MATCH_TOLERANCE = 2.0e-5  # 单位格距；允许 float32 坐标转换产生的舍入误差。
+FLOAT32_RELATIVE_ZERO_TOLERANCE = 1.0e-6  # 消除 float32 刚度除以 float64 参考值时的 ~1e-8 舍入残留。
+TRIG_ZERO_TOLERANCE = 1.0e-12  # 将 sin(180°)、cos(90°) 等浮点残差归零。
+NEAR_CONSTANT_SCALE_TOLERANCE = 1.0e-6  # 低于该标准差的列视为浮点噪声常量，防止 StandardScaler 放大 1e8 倍。
 EMPTY_FEATURE_VALUE = 0.0
 DEFAULT_PREDICTION_PREFIX = "evaluation"
 JSON_INDENT = 2
@@ -47,7 +54,21 @@ JOBLIB_COMPRESSION = 3
 MODEL_OBJECTIVES = {
     "mlp": "squared_error_with_l2", "ridge": "squared_error_with_l2",
     "svr": "epsilon_insensitive", "random_forest": "squared_error",
+    **{name: "fixed_physical_formula_no_label_fit" for name in RIGID_BASELINE_NAMES},
 }
+
+
+def rigid_model_context(estimator: str, config: dict[str, Any]) -> dict[str, Any] | None:
+    """estimator/config 确定算法和参数；返回可审计的物理说明，学习模型返回None。"""
+    if estimator not in RIGID_BASELINE_NAMES:
+        return None
+    return {
+        "formula_version": FORMULA_VERSION, "doi": MODEL_DOIS[estimator],
+        "parameters": resolve_rigid_config(config["baselines"]["rigid_cylinders"]),
+        "label_fitting_performed": False, "flow_speed_interpretation": "bulk_velocity_Ub",
+        "geometry_approximation": "buffered_center_hull;liu_bounding_box_equivalent_rows",
+        "scope": "rigid_cylinders_only;measured_immersed_length;no_blades_or_tip_flow",
+    }
 
 
 def _as_numpy(value: Any) -> np.ndarray:
@@ -113,9 +134,16 @@ def encode_sample(sample: dict[str, Any], schema: dict[str, Any]) -> np.ndarray:
     # 每株使用同一个槽位映射填写全部属性，真实连续坐标仍进入模型，避免丢失旋转几何。
     features = np.full((POINT_COUNT, len(PLANT_FEATURE_NAMES)), EMPTY_FEATURE_VALUE, dtype=np.float64)
     plant_radians = np.deg2rad(angles)
+    angle_sin = np.sin(plant_radians)
+    angle_cos = np.cos(plant_radians)
+    angle_sin = np.where(np.abs(angle_sin) <= TRIG_ZERO_TOLERANCE, 0.0, angle_sin)
+    angle_cos = np.where(np.abs(angle_cos) <= TRIG_ZERO_TOLERANCE, 0.0, angle_cos)
+    # HydroDataset 以 float32 存储刚度，除以 float64 参考值会产生约 3e-8 的 log 残差，
+    # 当某格点在训练集只出现参考刚度时会被 StandardScaler 放大 1e8 倍；此处归零消除噪声。
+    log_relative_ei = np.log(stiffness / float(schema["stiffness_reference_nm2"]))
+    log_relative_ei = np.where(np.abs(log_relative_ei) <= FLOAT32_RELATIVE_ZERO_TOLERANCE, 0.0, log_relative_ei)
     features[slots] = np.column_stack((
-        np.ones(len(slots)), positions, np.sin(plant_radians), np.cos(plant_radians),
-        np.log(stiffness / float(schema["stiffness_reference_nm2"])),
+        np.ones(len(slots)), positions, angle_sin, angle_cos, log_relative_ei,
     ))
     encoded = np.concatenate((features.reshape(-1), [float(sample["flow_speed"])]))
     if not np.isfinite(encoded).all():
@@ -149,6 +177,33 @@ def training_arrays(
     return np.vstack((features[indices], np.stack(mirrored))), np.concatenate((targets[indices], targets[indices]))
 
 
+class NearConstantSafeStandardScaler(StandardScaler):
+    """把浮点舍入导致的近零标准差列视为常量（scale_=1），防止外推时系数爆炸。"""
+
+    def __init__(
+        self,
+        *,
+        copy: bool = True,
+        with_mean: bool = True,
+        with_std: bool = True,
+        min_scale: float = NEAR_CONSTANT_SCALE_TOLERANCE,
+    ) -> None:
+        super().__init__(copy=copy, with_mean=with_mean, with_std=with_std)
+        self.min_scale = min_scale
+
+    def fit(self, X: Any, y: Any = None, sample_weight: Any = None) -> NearConstantSafeStandardScaler:
+        super().fit(X, y=y, sample_weight=sample_weight)
+        if self.with_std and self.scale_ is not None:
+            near_constant = self.scale_ < self.min_scale
+            if np.any(near_constant):
+                self.scale_ = self.scale_.copy()
+                self.scale_[near_constant] = 1.0
+                if self.var_ is not None:
+                    self.var_ = self.var_.copy()
+                    self.var_[near_constant] = 0.0
+        return self
+
+
 def create_regressor(estimator: str, config: dict[str, Any], seed: int) -> Any:
     """estimator 选择四种算法；config 提供超参数；seed 与 Transformer 一样按 fold 偏移。
 
@@ -158,6 +213,12 @@ def create_regressor(estimator: str, config: dict[str, Any], seed: int) -> Any:
 
     if estimator not in BASELINE_NAMES:
         raise ValueError(f"未知 baseline：{estimator!r}。")
+    # 物理公式直接使用原单位特征，不拟合输入或目标缩放器，不读取实验力标签。
+    if estimator in RIGID_BASELINE_NAMES:
+        if config["baselines"][estimator]["standardize_target"] is not False:
+            raise ValueError("刚性物理baseline不能标准化目标。")
+        parameters = resolve_rigid_config(config["baselines"]["rigid_cylinders"])
+        return RigidCylinderRegressor(estimator, parameters)
     options = copy.deepcopy(config["baselines"][estimator])
     scale_target = options.pop("standardize_target")
     if not isinstance(scale_target, bool):
@@ -175,7 +236,7 @@ def create_regressor(estimator: str, config: dict[str, Any], seed: int) -> Any:
         model = SVR(**options)
     else:
         model = RandomForestRegressor(random_state=seed, **options)
-    steps = [] if estimator == "random_forest" else [("scaler", StandardScaler())]
+    steps = [] if estimator == "random_forest" else [("scaler", NearConstantSafeStandardScaler())]
     pipeline = Pipeline([*steps, ("regressor", model)])
     return TransformedTargetRegressor(regressor=pipeline, transformer=StandardScaler()) if scale_target else pipeline
 
@@ -231,7 +292,9 @@ def predict_rows(
         raise ValueError("baseline 的总力预测形状不匹配或包含非有限数值。")
     predicted = np.maximum(predicted, float(bundle["config"]["baselines"]["clip_prediction_min"]))
     rows = []
-    for index, value in zip(indices, predicted):
+    # 同时导出有参考速度定义的Cd、Re和占位状态，便于复核公式与后续参数重跑。
+    details = bundle["regressor"].predict_details(features[indices]) if bundle["estimator"] in RIGID_BASELINE_NAMES else None
+    for ordinal, (index, value) in enumerate(zip(indices, predicted)):
         sample = dataset[int(index)]
         rows.append({
             "source_index": int(sample["source_index"]), "sample_id": str(sample["sample_id"]),
@@ -241,6 +304,8 @@ def predict_rows(
             "predicted_drag": float(value), "estimator": bundle["estimator"], "predict_coefficient": False,
             "isolated_drag": None, "target_C": None, "predicted_C": None,
         })
+        if details is not None:
+            rows[-1].update({key: item for key, item in details[ordinal].items() if key != "predicted_drag"})
     return rows
 
 

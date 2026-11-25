@@ -4,14 +4,14 @@
 # =============================================================================
 
 paths:
-  # 训练产生的 checkpoint。推荐使用全数据训练得到的 final_model.pt。
-  checkpoint_path: "C:/Users/Mayn/Desktop/myfiles/Transformer project/transformer-for-muti-vegetation/model/artifacts/final_model.pt"
+  # 使用本次按样本划分的完整 Transformer 在全部合格工况上训练出的 checkpoint。
+  checkpoint_path: "../../ablation_291/sample__rope_on__relative_value_on/artifacts/final_model.pt"
 
   # 输入 JSONL 必须使用 Experiment 汇总脚本生成的逐株数据契约。
-  samples_dataset_path: "C:/Users/Mayn/Desktop/myfiles/Transformer project/transformer-for-muti-vegetation/dataset.jsonl"
+  samples_dataset_path: "../datasets/towing_291/dataset.jsonl"
 
-  # 两类 PNG 的输出目录。
-  output_directory: output
+  # 绘图脚本每次会清空该目录，因此给此次消融的逐株图单设一个目录。
+  output_directory: "../../ablation_291/sample__rope_on__relative_value_on/artifacts/plant_figures"
 
 runtime:
   # 可选 auto、cpu 或 cuda。auto 会优先使用 CUDA，否则使用 CPU。

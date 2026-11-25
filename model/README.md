@@ -1,6 +1,8 @@
 # 多水草 HydroTransformer
 
-本目录包含 HydroTransformer 网络、训练与评估代码。模型读取逐株位置、转盘角度、实测弯曲刚度 EI 和真实流速，预测整个构型的总阻力。JSONL 是“一行一个 JSON 对象”的数据文件；新数据采用严格 schema v3，即第 3 版字段与校验规则。2026-10-22 核对时，`configs/base.yaml` 指向根目录 1197 条最新全角度记录的 `dataset.jsonl`；最新数据也位于 `datasets/multi_stiffness/dataset.jsonl`，其六角子集为同目录 287 条的 `dataset_60deg.jsonl`。`datasets/所有.jsonl` 的 460 条属于历史批次。旧批次重建脚本默认输出到 `Experiment/output/rebuilt_all/`。
+默认消融现已包含 Sonnenwald、Etminan、Liu–Wang 三种不拟合标签的刚性圆柱 baseline。legacy 为 26 个工况，modern 为 40 个工况；参数位于 `configs/base.yaml` 的 `baselines.rigid_cylinders`。**实测中心距0.075 m、浸水长度0.17 m**，原单株求解器的 `configs/physical.yaml` 也采用0.17 m计算圆柱受力。原记录的实体总高0.23 m不再当作浸水长度。算法、运行与适用性见[实施说明](../文档/Codex工作记录/20261117_刚性圆柱基线/实施与验证.md)。
+
+本目录包含 HydroTransformer 网络、训练与评估代码。模型读取逐株位置、转盘角度、实测弯曲刚度 EI 和真实流速，预测整个构型的总阻力。JSONL 是“一行一个 JSON 对象”的数据文件；新数据采用严格 schema v3，即第 3 版字段与校验规则。正式训练集为 `datasets/towing_291/dataset.jsonl`。17 种布局、六个方位角和三档速度构成 306 组工况，每组拖曳两次。按采集时钟取 `[2,6)` 秒，对应拖车启动后 `[1,5)` 秒。剔除 3 组记录过短和 12 组双轮阻力差异超过 15% 的工况，保留 291 组，三档速度分别为 90、99、102 组。 根目录 `dataset.jsonl` 是同一文件的兼容副本。原训练集保存在 `datasets/archive_before_291_20261123/dataset.jsonl`，归档清单可用于核验原文件。
 
 这里提到的“硬度”明确指弯曲刚度 `EI`，单位 N·m²，不是相对倍数，也不是杨氏模量 `E`。`plants[].stiffness` 是 EI 的数值；例如 `1.0` 就表示 `1.0 N·m²`。EI 始终进入逐株神经网络编码；系数模式下还参与物理默认力计算。
 
@@ -35,20 +37,20 @@ checkpoint（保存权重和模型设置的文件）会记录开关。评估和�
 
 批量比较 Transformer 消融与 MLP、Ridge、SVR、Random Forest 可使用
 `python -m model.run_ablation`，详见 [配置与批量实验说明](configs/README.md)。
-每种 `sample`/`plant_count` 划分包含五个原有 Transformer 工况及四种 baseline，
-共 18 个工况。所有算法读取 `shared_splits.json` 中的相同 train/validation/test 索引，
+每种 `sample`/`plant_count` 划分包含五个原有 Transformer 工况、一个流速与角度共享系数工况及七种 baseline，
+共 26 个工况。所有算法读取 `shared_splits.json` 中的相同 train/validation/test 索引，
 沿用相同镜像增强设置。baseline 根据实际坐标恢复固定 37 格点特征，直接预测总力（N）。
-默认结果写到仓库父目录的 `ablation_with_baselines_20261029/`，每工况独立保存 artifacts。
+默认结果写到仓库父目录的 `ablation_291/`，每工况独立保存 artifacts。
 批次根目录和根目录的 `artifacts/` 均有 `comparison.csv`、`comparison.md`，比较
 MAPE_D、RMSE_D、MAE_D、R² 等指标。每项指标单独生成一张双向柱状图，例如
 `artifacts/comparison_MAPE_D.png`，同一配置左侧为 sample、右侧为 plant_count，
 两侧使用相同刻度，柱端显示实际指标数值。
 
-`python -m model.run_ablation --suite modern` 会运行原有 18 个工况，再追加两种
-划分各七种新组件组合，共 32 个工况。默认目录为仓库父目录的
-`ablation_modern_with_baselines/`。可先加 `--dry-run` 检查生成的配置。
+`python -m model.run_ablation --suite modern` 会运行默认组的 26 个工况，再追加两种
+划分各七种新组件组合，共 40 个工况。默认目录为仓库父目录的
+`ablation_291_modern/`。可先加 `--dry-run` 检查生成的配置。
 
-先执行 `python -m model.run_ablation --dry-run` 可检查 18 份配置而不训练。
+先执行 `python -m model.run_ablation --dry-run` 可检查 26 份配置而不训练。
 四种 baseline 的默认超参数集中在 `configs/base.yaml` 的 `baselines` 节点：
 MLP/Ridge/SVR 的输入缩放器仅在本折训练数据上拟合，MLP/SVR 默认也缩放目标，预测自动
 恢复 N。MLP 不使用内部随机验证集，其迭代上限同时受 `training.max_epochs` 限制。
@@ -102,7 +104,7 @@ sample_id,model_id,angle,vegetation_layout,TX,TY,TZ,FX_0,FY_0,FZ,flow_speed
 
 ## 3. 输入和标签
 
-当前 17 组构型的完整数据文件是 `datasets/所有.jsonl`；默认配置文件实际读取根目录的六角文件 `dataset.jsonl`。如需训练全角度数据，在 `base.yaml` 改 `data.dataset_path`。数据加载器会直接读取逐株字段，并把一行转换为：
+本批次从 `datasets/towing_291/dataset.jsonl` 读取 291 个有效工况。数据加载器会直接读取逐株字段，并把一行转换为：
 
 - `positions [N,2]`：N 株有效水草的二维无量纲坐标，相邻格点距离为 1；
 - `plant_angles [N]`：每根水草的转盘角 θ，单位 degree，用于网络编码、审计和默认力计算；

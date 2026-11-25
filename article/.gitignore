@@ -1,0 +1,68 @@
+# LaTeX 编译产生的辅助文件；这些规则仅作用于 article 目录及其子目录。
+# 保留 .tex 源码、.bib 文献库、.cls/.sty/.bst 模板以及插图资源。
+
+# 交叉引用、目录、图表清单与编译日志。
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.loa
+*.lol
+
+# BibTeX / Biber 根据 .bib 文献库生成的中间文件。
+*.bbl
+*.blg
+*.bcf
+*.run.xml
+
+# latexmk 构建记录，以及编辑器正向和反向定位所用的 SyncTeX 文件。
+*.fdb_latexmk
+*.fls
+*.synctex
+*.synctex.gz
+*.synctex(busy)
+*.synctex.gz(busy)
+
+# LaTeX 中间输出、Beamer 导航数据及其他辅助信息。
+*.dvi
+*.xdv
+*.nav
+*.snm
+*.vrb
+*.spl
+*.thm
+
+# 索引、术语表和缩略语表的自动生成文件。
+*.idx
+*.ind
+*.ilg
+*.ist
+*.acn
+*.acr
+*.alg
+*.glg
+*.glo
+*.gls
+*.glsdefs
+*.nlo
+*.nls
+*.nlg
+
+# 常见构建目录、代码高亮缓存和编辑器临时文件。
+/build/
+/out/
+/auto/
+_minted*/
+.minted-*/
+*.pyg
+*.tmp
+*.bak
+*~
+
+# 只忽略当前论文的成品 PDF 和工程压缩包，保留用于插图的其他 PDF。
+/paper.pdf
+/paper_zh.pdf
+/paper_zh_拖曳修订.pdf
+/LaTeX_IEEE.zip

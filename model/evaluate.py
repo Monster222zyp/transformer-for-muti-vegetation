@@ -26,11 +26,11 @@ from model.training.trainer import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # 维护者可以直接修改下面的默认变量后无参数运行，也可以继续用同名 CLI 覆盖。
-# checkpoint 默认留空是为了避免意外评估一个过时模型；至少应在这里或命令行明确指定。
-DEFAULT_CHECKPOINT_PATH: Path | None = Path(    r"C:\Users\Mayn\Desktop\myfiles\Transformer project\transformer-for-muti-vegetation\model\artifacts\final_model.pt"
-)
-DEFAULT_DATA_PATH=PROJECT_ROOT / "datasets" /"non_60.jsonl"
-DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "model" / "artifacts" / "evaluation"
+# 默认评估同一批次完整训练生成的模型，数据路径沿用 checkpoint 保存的值。
+DEFAULT_RUN_DIR = PROJECT_ROOT / "model" / "artifacts" / "towing_291" / "transformer"
+DEFAULT_CHECKPOINT_PATH: Path | None = DEFAULT_RUN_DIR / "final_model.pt"
+DEFAULT_DATA_PATH: Path | None = None
+DEFAULT_OUTPUT_DIR = DEFAULT_RUN_DIR / "evaluation"
 DEFAULT_EXTERNAL_DATA = False
 DEFAULT_DEVICE = "auto"
 DEFAULT_BATCH_SIZE = 32

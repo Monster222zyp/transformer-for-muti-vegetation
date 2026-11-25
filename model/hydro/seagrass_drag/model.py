@@ -102,7 +102,7 @@ def _solve_drag(
 ) -> DragResult:
     """内部核心；参数顺序与 MATLAB 一致，返回带诊断信息的 DragResult。
 
-    D/H: 圆柱直径/高度；E: 杨氏模量；L/t/h: 叶片长度/厚度/高度。
+    D/H: 圆柱直径/浸水长度；E: 杨氏模量；L/t/h: 叶片长度/厚度/高度。
     H_soft/b: 覆盖高度/间距，原算法固定每列5片后不再使用这两个参数。
     U/rho: 流速/密度；Cd_soft/Cd_cyl: 叶片/圆柱阻力系数；theta_deg: 每列角度。
     max_iter/tol: 迭代次数/容差；其余参数指定遮蔽规则及数值网格设置。
@@ -285,7 +285,7 @@ def calculate_drag_coefficient_v2(
 ) -> tuple[float, float, float, list[dict]]:
     """保留 MATLAB 参数顺序，返回 (C_total, F_total, w_max, deformation_data)。
 
-    D/H: 圆柱直径/高度（m）；E: 杨氏模量（Pa）；L/t/h: 叶片长度/厚度/高度（m）。
+    D/H: 圆柱直径/浸水长度（m）；E: 杨氏模量（Pa）；L/t/h: 叶片长度/厚度/高度（m）。
     H_soft/b: 覆盖高度/间距（m），在默认固定5片模式下不影响结果。
     U: 流速（m/s）；rho: 密度（kg/m³）；Cd_soft/Cd_cyl: 无量纲阻力系数。
     theta_deg: 每列安装角度（度）；max_iter: 次数（0为刚性）；tol: 位移容差（m）。

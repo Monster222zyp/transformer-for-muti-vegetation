@@ -9,7 +9,8 @@ from typing import Any
 
 import yaml
 
-from ..models.model import MODERN_COMPONENT_DEFAULTS
+from ..models.model import DEFAULT_SHARED_COEFFICIENT, MODERN_COMPONENT_DEFAULTS
+from ..hydro.rigid_cylinder_baselines import DEFAULT_RIGID_CONFIG, RIGID_BASELINE_NAMES
 
 
 DEFAULT_TRAINING_MIRROR_AUGMENTATION = True
@@ -21,6 +22,9 @@ DEFAULT_PREDICT_COEFFICIENT = True  # 缺省与旧配置一致，预测 c 后乘
 DEFAULT_BASELINE_CONFIG: dict[str, Any] = {
     "write_plots": True,
     "clip_prediction_min": 0.0,
+    # 三种固定公式共享有单位的参数；深复制防止配置之间相互污染。
+    "rigid_cylinders": copy.deepcopy(DEFAULT_RIGID_CONFIG),
+    **{name: {"standardize_target": False} for name in RIGID_BASELINE_NAMES},
     "mlp": {
         "hidden_layer_sizes": [64, 32], "activation": "relu", "solver": "adam",
         "alpha": 1.0e-4, "batch_size": 32, "learning_rate_init": 1.0e-3,
@@ -44,12 +48,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "seed": 20260814,
     "baselines": DEFAULT_BASELINE_CONFIG,
     "data": {
-        "dataset_path": "Experiment/output/dataset.jsonl",
+        "dataset_path": "datasets/towing_291/dataset.jsonl",
         "physics_config_path": "model/configs/physical.yaml",
         "negative_target_policy": "clamp_to_zero",
     },
     "model": {
         "predict_coefficient": DEFAULT_PREDICT_COEFFICIENT,
+        "shared_coefficient": DEFAULT_SHARED_COEFFICIENT,
         "global_input_dim": 3,
         "global_hidden_dim": 64,
         "plant_encoder_hidden_dim": 128,
@@ -136,7 +141,7 @@ def load_config(path: str | Path | None) -> dict[str, Any]:
         raise ValueError("配置文件顶层必须是键值映射。")
     config = _deep_merge(DEFAULT_CONFIG, user_config)
     # 必须使用 YAML 布尔值，避免字符串 "false" 被 Python 当成开启。
-    for key in ("predict_coefficient", *MODERN_COMPONENT_DEFAULTS):
+    for key in ("predict_coefficient", "shared_coefficient", *MODERN_COMPONENT_DEFAULTS):
         if not isinstance(config["model"][key], bool):
             raise ValueError(f"model.{key} 必须是布尔值 true 或 false。")
     if not isinstance(config["training"]["mirror_augmentation"], bool):

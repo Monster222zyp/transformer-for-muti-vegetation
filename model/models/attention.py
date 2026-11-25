@@ -15,7 +15,7 @@ from .rope_2d import RotaryPositionEmbedding2D
 # Directional attention 的合法模式和默认参数集中定义在模块开头，避免模型、
 # Transformer block 和训练配置各自硬编码不同的字符串或数值。
 DIRECTIONAL_ATTENTION_MODES = frozenset({"none", "soft", "hard"})
-DIRECTIONAL_SOFT_ACTIVATIONS = frozenset({"relu"})
+DIRECTIONAL_SOFT_ACTIVATIONS = frozenset({"relu", "squared_relu", "log1p_relu"})
 DEFAULT_DIRECTIONAL_ATTENTION_MODE = "none"
 DEFAULT_DIRECTIONAL_SOFT_ACTIVATION = "relu"
 DEFAULT_DIRECTIONAL_SOFT_STRENGTH = 1.0
@@ -55,8 +55,7 @@ def compute_directional_soft_penalty(
     参数:
         downstream_offsets: ``[B,N_target,N_source]``，通常来自
             :func:`compute_downstream_offsets`。
-        activation: 惩罚函数名称。第一版只支持 ``"relu"``；显式保留该参数，
-            使未来增加其他函数时能够继续复现旧 checkpoint 的 ReLU 语义。
+        activation: 对超过容差的下游距离分别施加线性、平方或对数惩罚。
         tolerance: 非负坐标容差。偏移不超过该值时不施加惩罚。
 
     返回:
@@ -73,10 +72,13 @@ def compute_directional_soft_penalty(
         raise ValueError("directional_tolerance 必须是有限非负数。")
 
     shifted_offsets = downstream_offsets - tolerance
-    if activation == "relu":
-        return torch.relu(shifted_offsets)
-    # 上方集合校验保证当前分支不可达；保留断言可在未来扩展集合时防止漏实现。
-    raise AssertionError(f"尚未实现 directional soft activation: {activation!r}")
+    # 三种形式都保持上游和自身惩罚为零，仅改变下游影响随距离的衰减。
+    positive = torch.relu(shifted_offsets)
+    if activation == "squared_relu":
+        return positive.square()
+    if activation == "log1p_relu":
+        return torch.log1p(positive)
+    return positive
 
 
 def _safe_masked_softmax(
@@ -126,7 +128,7 @@ class HydroMultiHeadAttention(nn.Module):
         rope_base: RoPE 频率底数。
         directional_attention_mode: ``none`` 保持双向 attention；``soft`` 对下游
             source 施加连续惩罚；``hard`` 完全屏蔽下游 source。
-        directional_soft_activation: soft 惩罚函数名称；当前只支持 ``relu``。
+        directional_soft_activation: 下游距离的线性、平方或对数惩罚函数。
         directional_soft_strength: soft 惩罚强度；0 表示不改变 attention scores。
         directional_tolerance: 判断同一横截面和上下游关系时使用的非负坐标容差。
         use_gated_attention: 是否在各头聚合完成后，用当前植株的特征计算 sigmoid 门控。

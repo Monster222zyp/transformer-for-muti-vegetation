@@ -31,12 +31,13 @@ import yaml
 # 所有 CLI 参数默认值集中在开头；None 表示沿用 base.yaml 的对应设置。
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = REPO_ROOT / "model" / "configs" / "base.yaml"
-DEFAULT_OUTPUT_ROOT = REPO_ROOT.parent / "ablation_with_baselines_20261029"
+# 两套 291 组实验各自保存新划分与输出，历史模型保留在原批次目录。
+DEFAULT_OUTPUT_ROOT = REPO_ROOT.parent / "ablation_291"
 DEFAULT_ABLATION_SUITE = "legacy"
 MODERN_ABLATION_SUITE = "modern"
 DEFAULT_OUTPUT_ROOTS = {
     DEFAULT_ABLATION_SUITE: DEFAULT_OUTPUT_ROOT,
-    MODERN_ABLATION_SUITE: REPO_ROOT.parent / "ablation_modern_with_baselines",
+    MODERN_ABLATION_SUITE: REPO_ROOT.parent / "ablation_291_modern",
 }
 DEFAULT_PYTHON = Path(sys.executable)
 DEFAULT_DATA = None
@@ -54,7 +55,8 @@ DEFAULT_RERUN_COMPLETED = False
 # 固定实验矩阵、持久化文件名与运行参数也集中声明。
 SPLIT_MODES = ("sample", "plant_count")
 TRANSFORMER_ESTIMATOR = "transformer"
-BASELINE_ESTIMATORS = ("mlp", "ridge", "svr", "random_forest")
+BASELINE_ESTIMATORS = ("mlp", "ridge", "svr", "random_forest",
+                       "sonnenwald_2019", "etminan_2017", "liu_wang_2024")
 SHARED_SPLITS_NAME = "shared_splits.json"
 # 每项依次为 use_rope、use_relative_value、predict_coefficient。
 # 原有四组合保留系数预测；最后一项只关闭系数预测，直接输出单株力。
@@ -118,7 +120,7 @@ MODERN_COMPONENT_LABELS = {
     "use_derf": "Derf",
 }
 CSV_COLUMNS = (
-    "case_id", "split_mode", "estimator", "use_rope", "use_relative_value", "predict_coefficient",
+    "case_id", "split_mode", "estimator", "use_rope", "use_relative_value", "predict_coefficient", "shared_coefficient",
     *MODERN_COMPONENT_DEFAULTS, "status", "MAPE_D", "R2", "MAPE_coverage", "MAE_D", "RMSE_D",
     "sMAPE_D", "best_MAPE_D_in_split", "best_R2_in_split", "fold_count", "elapsed_seconds",
     "exit_code", "artifacts_dir", "log_path", "error",
@@ -200,7 +202,13 @@ def case_specs(suite: str = DEFAULT_ABLATION_SUITE) -> list[dict[str, Any]]:
          "use_rope": None, "use_relative_value": None, "predict_coefficient": False}
         for split in SPLIT_MODES for estimator in BASELINE_ESTIMATORS
     ]
-    return transformer_cases + baseline_cases
+    # 每种划分只增加一个共享系数工况，逐株编码与注意力均跳过。
+    shared_cases = [
+        {"case_id": f"{split}__shared_coefficient", "split_mode": split, "estimator": TRANSFORMER_ESTIMATOR,
+         "use_rope": False, "use_relative_value": False, "predict_coefficient": True, "shared_coefficient": True}
+        for split in SPLIT_MODES
+    ]
+    return transformer_cases + baseline_cases + shared_cases
 
 
 @contextmanager
@@ -333,6 +341,9 @@ def case_config(plan: dict[str, Any], spec: dict[str, Any], root: Path) -> dict[
     for key, default in MODERN_COMPONENT_DEFAULTS.items():
         if key in config["model"] or key in spec:
             config["model"][key] = spec.get(key, default)
+    # 历史计划缺少新字段时保留原快照；新计划显式指定每个工况的系数模式。
+    if "shared_coefficient" in config["model"] or "shared_coefficient" in spec:
+        config["model"]["shared_coefficient"] = spec.get("shared_coefficient", False)
     config["model"]["predict_coefficient"] = spec["predict_coefficient"]
     config["cross_validation"]["split_mode"] = spec["split_mode"]
     config["cross_validation"]["split_manifest_path"] = str(root / SHARED_SPLITS_NAME)
@@ -391,7 +402,12 @@ def completed_metrics(root: Path, plan: dict[str, Any], spec: dict[str, Any]) ->
     except (OSError, ValueError):
         return {}
     checkpoint = artifacts / ("final_model.pt" if spec["estimator"] == TRANSFORMER_ESTIMATOR else "final_model.joblib")
-    if not metrics.get("final_retraining_performed") or not checkpoint.is_file() or checkpoint.stat().st_size == 0:
+    # 固定物理公式保存参数而不重训；同样要求最终产物、完整折指标和文件摘要。
+    finalized = metrics.get("final_retraining_performed") or (
+        spec["estimator"] in ("sonnenwald_2019", "etminan_2017", "liu_wang_2024")
+        and metrics.get("final_parameter_snapshot_saved")
+    )
+    if not finalized or not checkpoint.is_file() or checkpoint.stat().st_size == 0:
         return {}
     if metrics.get("split_mode") != spec["split_mode"] or len(metrics.get("folds", [])) != expected["cross_validation"]["n_splits"]:
         return {}
@@ -442,7 +458,7 @@ def write_comparison(root: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
             key: spec.get(key, default) if spec["estimator"] == TRANSFORMER_ESTIMATOR else None
             for key, default in MODERN_COMPONENT_DEFAULTS.items()
         }
-        rows.append({**spec, **modern_switches, "status": status,
+        rows.append({**spec, **modern_switches, "shared_coefficient": spec.get("shared_coefficient", False), "status": status,
                       **{key: finite_metric(aggregate.get(key)) for key in ("MAPE_D", "R2", "MAPE_coverage", "MAE_D", "RMSE_D", "sMAPE_D")},
                      "best_MAPE_D_in_split": False, "best_R2_in_split": False,
                      "fold_count": len(metrics["folds"]) if metrics else None,
@@ -472,7 +488,7 @@ def write_comparison(root: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
     description = (
         "sample 随机划分单条样本，plant_count 按株数分组。包含原有工况及七种新增组件组合。"
         if modern else
-        "sample 随机划分单条样本，plant_count 按株数分组。四种 baseline 直接预测总力。"
+        "sample 随机划分单条样本，plant_count 按株数分组。四种学习baseline及三种刚性圆柱公式预测总力。"
     )
     lines = [f"# {len(rows)} 工况 {title}", "", "MAPE_D 单位为 %，越小越好；R² 越大越好。指标取 cv_metrics.json 的 aggregate。",
              description,
@@ -480,8 +496,8 @@ def write_comparison(root: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
              "空白指标表示尚未完整训练成功，或该指标无数学定义；每个工况独立完成交叉验证与全量重训。", "",
              f"数据：{plan['base_config']['data']['dataset_path']}；样本 {plan['dataset_sample_count']}；"
              f"seed={plan['base_config']['seed']}；折数={plan['base_config']['cross_validation']['n_splits']}。", "",
-               "| 划分 | 算法 | RoPE | relative value | predict_coefficient | Gated Attention | QUEST | Derf | 状态 | MAPE_D (%) ↓ | RMSE_D (N) ↓ | R² ↑ | 产物 |",
-               "|---|---|---|---|---|---|---|---|---|---:|---:|---:|---|"]
+               "| 划分 | 算法 | RoPE | relative value | predict_coefficient | 共享系数 | Gated Attention | QUEST | Derf | 状态 | MAPE_D (%) ↓ | RMSE_D (N) ↓ | R² ↑ | 产物 |",
+               "|---|---|---|---|---|---|---|---|---|---|---:|---:|---:|---|"]
     for row in rows:
         mape = "—" if row["MAPE_D"] is None else f"{row['MAPE_D']:.6f}"
         r2 = "—" if row["R2"] is None else f"{row['R2']:.6f}"
@@ -494,7 +510,7 @@ def write_comparison(root: Path, plan: dict[str, Any]) -> list[dict[str, Any]]:
         rmse = "—" if row["RMSE_D"] is None else f"{row['RMSE_D']:.6f}"
         switches = " | ".join("—" if row[key] is None else str(row[key]) for key in MODERN_COMPONENT_DEFAULTS)
         lines.append(f"| {row['split_mode']} | {row['estimator']} | {rope} | {relative} | {row['predict_coefficient']} | "
-                     f"{switches} | {row['status']} | "
+                     f"{row['shared_coefficient']} | {switches} | {row['status']} | "
                      f"{mape} | {rmse} | {r2} | [artifacts]({row['case_id']}/{ARTIFACTS_NAME}/) |")
     markdown = root / "comparison.md"
     temporary = markdown.with_suffix(".md.tmp")
@@ -514,6 +530,8 @@ def comparison_case_label(row: dict[str, Any]) -> str:
     """由 row 的模型设置生成两种划分共用的工况名称。"""
     if row["estimator"] != TRANSFORMER_ESTIMATOR:
         return row["estimator"]
+    if row.get("shared_coefficient"):
+        return "流速与角度共享系数"
     if any(row.get(key) for key in MODERN_COMPONENT_DEFAULTS):
         return "Transformer + " + " + ".join(label for key, label in MODERN_COMPONENT_LABELS.items() if row.get(key))
     rope = "开" if row["use_rope"] else "关"
@@ -543,7 +561,7 @@ def write_comparison_plots(root: Path, rows: list[dict[str, Any]], suite: str = 
         # 使用配置而非目录名配对，保证原有工况和新组件组合都能正确对齐。
         identity = (
             row["estimator"], row["use_rope"], row["use_relative_value"], row["predict_coefficient"],
-            *(bool(row.get(key)) for key in MODERN_COMPONENT_DEFAULTS),
+            bool(row.get("shared_coefficient")), *(bool(row.get(key)) for key in MODERN_COMPONENT_DEFAULTS),
         )
         paired.setdefault(identity, {})[row["split_mode"]] = row
 

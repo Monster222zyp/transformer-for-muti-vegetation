@@ -14,8 +14,9 @@ import numpy as np
 from model.baselines import (
     BASELINE_NAMES, MODEL_OBJECTIVES, create_regressor, encode_dataset, feature_schema,
     make_bundle, metrics_for_rows, predict_rows, save_bundle, training_arrays,
-    write_json, write_prediction_artifacts,
+    write_json, write_prediction_artifacts, rigid_model_context,
 )
+from model.hydro.rigid_cylinder_baselines import RIGID_BASELINE_NAMES
 from model.hydro.data import HydroDataset
 from model.train import (
     _prepare_cross_validation_splits, _resolve_config_paths, _write_fold_manifest,
@@ -60,7 +61,8 @@ def _metadata(
 
     return {
         "checkpoint_role": role, "dataset_path": str(dataset.dataset_path), "dataset_sha256": dataset_digest,
-        "negative_target_policy": config["data"]["negative_target_policy"], "physical_config": None,
+        "negative_target_policy": config["data"]["negative_target_policy"],
+        "physical_config": rigid_model_context(config["estimator"], config),
         "split_mode": config["cross_validation"]["split_mode"], "validation_test_overlap": False,
         "evaluation_source_indices": [int(dataset[int(index)]["source_index"]) for index in test_indices]
         if test_indices is not None else None,
@@ -79,13 +81,18 @@ def train_baseline(
     """
 
     estimator = config["estimator"]
+    is_rigid = estimator in RIGID_BASELINE_NAMES
     split_mode, splits = prepared_splits
     schema = feature_schema(config)
     features, targets = encode_dataset(dataset, schema)
     write_json(output_dir / "feature_schema.json", schema)
     _write_fold_manifest(output_dir / "fold_assignments.csv", dataset, splits, split_mode)
     digest = file_sha256(dataset.dataset_path)
-    mirrored = config["training"]["mirror_augmentation"]
+    # 固定公式没有训练数据需求，也不生成重复镜像来假装增加拟合样本。
+    mirrored = config["training"]["mirror_augmentation"] and not is_rigid
+    physical_context = rigid_model_context(estimator, config)
+    if physical_context is not None:
+        write_json(output_dir / "rigid_parameters.json", physical_context)
     all_test_rows = []
     fold_summaries = []
 
@@ -97,7 +104,7 @@ def train_baseline(
         print(f"{estimator} Fold {split.fold}：train={len(split.train_indices)}，"
               f"增强后={len(train_y)}，validation={len(split.validation_indices)}，test={len(split.test_indices)}", flush=True)
         started = time.monotonic()
-        # fit 同时拟合输入/目标缩放器和模型，严格限制在当前 train（含其镜像）内。
+        # 学习算法仅拟合本折train；物理算法fit只检查几何，不读取train_y。
         regressor.fit(train_x, train_y)
         training_seconds = time.monotonic() - started
         bundle = make_bundle(regressor, estimator, config, schema,
@@ -129,12 +136,14 @@ def train_baseline(
         "target_standardized": config["baselines"][estimator]["standardize_target"],
         "hyperparameter_selection": "fixed_configuration", "mirror_augmentation": mirrored,
         "feature_count": schema["feature_count"],
+        "physical_config": physical_context, "label_fitting_performed": not is_rigid,
     }
     write_json(output_dir / "cv_metrics.json", summary)
     all_indices = np.arange(len(dataset), dtype=np.int64)
     train_x, train_y = training_arrays(dataset, features, targets, all_indices, schema, mirrored)
     final_regressor = create_regressor(estimator, config, int(config["seed"]))
-    print(f"{estimator}：开始全量拟合，原始样本={len(dataset)}，增强后={len(train_y)}。", flush=True)
+    action = "校验全量几何并保存固定参数" if is_rigid else "开始全量拟合"
+    print(f"{estimator}：{action}，原始样本={len(dataset)}，增强后={len(train_y)}。", flush=True)
     final_regressor.fit(train_x, train_y)
     final_bundle = make_bundle(final_regressor, estimator, config, schema,
                                _metadata(dataset, config, "final", None, digest))
@@ -142,7 +151,8 @@ def train_baseline(
     # 完成标记附带全量模型的内容摘要，运行器不会把损坏或未完整写入的文件纳入比较。
     summary["final_model_sha256"] = file_sha256(output_dir / FINAL_MODEL_CHECKPOINT_NAME)
     summary["final_model_size_bytes"] = (output_dir / FINAL_MODEL_CHECKPOINT_NAME).stat().st_size
-    summary["final_retraining_performed"] = True
+    summary["final_retraining_performed"] = not is_rigid
+    summary["final_parameter_snapshot_saved"] = is_rigid
     write_json(output_dir / "cv_metrics.json", summary)
     return summary
 
@@ -159,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     _resolve_config_paths(config)
     if args.artifact_dir is not None:
         config["output"]["artifact_dir"] = str(args.artifact_dir.expanduser().resolve())
+    elif Path(config["output"]["artifact_dir"]) == DEFAULT_MANAGED_ARTIFACT_ROOT / "towing_291" / "transformer":
+        # 独立基线按算法保存，避免覆盖同一批次的 Transformer 或其他基线。
+        config["output"]["artifact_dir"] = str(DEFAULT_MANAGED_ARTIFACT_ROOT / "towing_291" / "baselines" / args.estimator)
     elif config["output"]["artifact_dir"] == str(DEFAULT_MANAGED_ARTIFACT_ROOT):
         # 独立运行时也不清理整个 Transformer 默认目录，而是使用 baseline 自己的子目录。
         config["output"]["artifact_dir"] = str(DEFAULT_MANAGED_ARTIFACT_ROOT / "baselines" / args.estimator)
@@ -174,8 +187,10 @@ def main(argv: list[str] | None = None) -> int:
                            negative_target_policy=config["data"]["negative_target_policy"], predict_coefficient=False)
     prepared = _prepare_cross_validation_splits(dataset, config)
     # 在触碰已有训练结果前验证编码和构造参数；几何错误不能导致旧产物被清空。
-    encode_dataset(dataset, feature_schema(config))
-    create_regressor(args.estimator, config, int(config["seed"]))
+    checked_features, _ = encode_dataset(dataset, feature_schema(config))
+    checked_regressor = create_regressor(args.estimator, config, int(config["seed"]))
+    if args.estimator in RIGID_BASELINE_NAMES:
+        checked_regressor.predict(checked_features)
     protected = [PROJECT_ROOT, Path.cwd(), Path.home(), Path(args.config).resolve(), dataset.dataset_path]
     if config["cross_validation"].get("split_manifest_path"):
         protected.append(Path(config["cross_validation"]["split_manifest_path"]))

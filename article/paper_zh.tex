@@ -1,0 +1,638 @@
+% !LW recipe = latexmk（XeLaTeX + BibTeX）
+% journal 参数选择 IEEE 期刊双栏；字号、纸张、栏宽与页边距采用 IEEEtran 默认值。
+% 让 IEEEtran 初始化时能度量其 Times 字族，正文的 Unicode 字体随后由 fontspec 接管。
+\RequirePackage[T1]{fontenc}
+\documentclass[journal]{IEEEtran}
+% 使用 TeX Live 自带的 Unicode 西文字体，并与 IEEEtran 的字体族相对应。
+\RequirePackage[no-math]{fontspec}
+\setmainfont{texgyretermes}[
+  NFSSFamily=ptm, Extension=.otf, UprightFont=*-regular, BoldFont=*-bold,
+  ItalicFont=*-italic, BoldItalicFont=*-bolditalic, Ligatures=TeX]
+\setsansfont{texgyreheros}[
+  NFSSFamily=phv, Extension=.otf, UprightFont=*-regular, BoldFont=*-bold,
+  ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\setmonofont{texgyrecursor}[
+  NFSSFamily=pcr, Extension=.otf, UprightFont=*-regular, BoldFont=*-bold,
+  ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+% 图片宽度参数：跨栏图为正文总宽的96%，单栏图为栏宽的96%。
+\newcommand{\WideFigureWidth}{0.96\textwidth}
+\newcommand{\SingleFigureWidth}{0.96\columnwidth}
+% 表格参数：列两侧的间距为4pt，行高为默认值的1.15倍，表格总宽为正文总宽。
+\newcommand{\TableColumnPadding}{4pt}
+\newcommand{\TableRowStretch}{1.15}
+\newcommand{\TableWidth}{\textwidth}
+% 方法末尾两张参数表之间的垂直间距。
+\newcommand{\ParameterTableGap}{1.0\baselineskip}
+% 允许段落适度伸缩，改善双栏中较长的技术术语与行内数学式的换行。
+\newcommand{\ParagraphEmergencyStretch}{2em}
+% 摘要与关键词跨双栏后，与双栏正文之间保留一行的基线间距。
+\newcommand{\AbstractBottomGap}{1.0\baselineskip}
+
+% ==================== 宏包：逐项说明所提供的功能 ====================
+% xeCJK 负责中文分行、标点避头尾和中西文间距；字体按 TeX Live 的文件名加载。
+\usepackage{xeCJK}
+% 宋体用于正文，楷体用于强调。选用 TeX Live 自带的 TrueType 字体，
+% 让 PDF 同时嵌入字形与 Unicode 对照表，便于在其他电脑上搜索和复制中文。
+\defaultCJKfontfeatures{Script=Default}
+\setCJKmainfont{gbsn00lp.ttf}[
+  SmallCapsFont=gbsn00lp.ttf, SmallCapsFeatures={Letters=ResetAll},
+  BoldFont=gbsn00lp.ttf, BoldFeatures={FakeBold=2}, ItalicFont=gkai00mp.ttf,
+  BoldItalicFont=gkai00mp.ttf, BoldItalicFeatures={FakeBold=2}]
+\setCJKsansfont{LXGWNeoXiHei.ttf}[AutoFakeBold=2]
+\setCJKmonofont{LXGWZhuqueFangsong-Regular.ttf}
+% IEEEtran 继续控制章节和浮动体编号，仅将可见标签改为中文。
+\renewcommand{\abstractname}{摘要}
+\renewcommand{\IEEEkeywordsname}{关键词}
+\renewcommand{\figurename}{图}
+\renewcommand{\tablename}{表}
+\renewcommand{\refname}{参考文献}
+% amsmath 提供 equation、aligned 等数学环境；amssymb 提供额外数学符号。
+\usepackage{amsmath}
+\usepackage{amssymb}
+% graphicx 提供 includegraphics；图片搜索目录默认为当前目录与 figures 子目录。
+\usepackage{graphicx}
+% subfig 自动生成子图编号；保留 IEEEtran 原有的总图注格式。
+\usepackage[caption=false,font=footnotesize]{subfig}
+\graphicspath{{figures/}{./}}
+% booktabs 提供三线表；array 与 tabularx 提供自动换行、可分配宽度的 X 列。
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+% placeins 提供 FloatBarrier，用于在方法结束前排完相关浮动图表。
+\usepackage{placeins}
+% natbib 提供作者年份引用：citep 用于括号引用，citet 用于作者作为主语的引用。
+% authoryear 选择作者年份，round 选择圆括号，semicolon 用分号分隔多篇文献。
+\usepackage[authoryear,round,semicolon]{natbib}
+% microtype 改善字距与行末对齐。
+\usepackage{microtype}
+% textcomp 提供正文补充符号；url 与 hyperref 提供可点击的文献及网址。
+\usepackage{textcomp}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\setlength{\emergencystretch}{\ParagraphEmergencyStretch}
+% 参数1：图片的 label 名；参数2：原稿占位编号。图片启用且重编译后自动使用实际编号。
+\newcommand{\draftfigref}[2]{\ifcsname r@#1\endcsname\ref{#1}\else#2\fi}
+
+% ==================== 论文首页：标题、作者、摘要与关键词 ====================
+
+\title{基于单株阻力模型与空间 Transformer 的\\刚柔组合式仿生水生植物群体阻力预测}
+% TODO：将下方占位作者替换为实际作者；需要单位、邮箱时启用并填写 thanks。
+\author{作者姓名待补充%
+% \thanks{填写作者单位与通讯作者邮箱；正式稿中请使用英文。}%
+}
+\begin{document}
+% 使用 IEEEtran 的标题后接口，将摘要与关键词放到跨越双栏的标题区域。
+% minipage 的 textwidth 参数表示整页正文宽度，不是单个栏的宽度。
+\IEEEaftertitletext{%
+  \begin{minipage}{\textwidth}
+\begin{abstract}
+刚柔组合式水生植物群体的水动力阻力，既受单株叶片弯曲重构的影响，也取决于植株间的空间布局；简单叠加各株的孤立阻力会忽略株间尾流遮蔽与横向阻塞效应。为此，本文提出一种融合单株物理阻力模型与空间 Transformer 的两阶段预测框架：先由单株力学模型计算各株在孤立受流状态下的参考阻力，再由空间 Transformer 综合植株位置、朝向、抗弯刚度及来流速度预测逐株阻力修正系数，最后对修正后的单株阻力求和以估计群体总阻力。试验测量了 17 种群体布局在 6 个方位角（间隔 \(60^\circ\)）和 3 档拖曳速度（0.2、0.3 和 0.4~m/s）下的阻力响应，计 306 个工况、各重复拖曳 2 次（共 612 条力记录）。为避开起步惯性过渡与尾部减速波动，截取匀速段中部的 2.5~s 稳态时窗，剔除原始记录过短（总采样点数不足 11,000）及配对相对差异超过 15\% 的工况后，保留 287 个有效工况，实测群体阻力介于 0.490--6.200~N 之间。该数据集将用于后续系统比较刚性圆柱物理模型、传统机器学习模型与空间 Transformer 的预测性能。
+\end{abstract}
+% 关键词与摘要一起放入跨栏区域。
+\begin{IEEEkeywords}
+仿生水生植物，群体阻力，抗弯刚度，物理引导学习，Transformer，空间相互作用
+\end{IEEEkeywords}
+  \end{minipage}
+  \vspace{\AbstractBottomGap}% 此间距的默认值在文件开头集中设置。
+}
+% 一次生成跨栏标题、作者、摘要和关键词；后续正文继续采用双栏。
+\maketitle
+
+
+% 原稿小节 1：使用 section 自动生成层级编号，避免手写编号重复。
+\section{引言}
+\label{sec:1}
+
+
+
+% 正文段落1：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+水生植被通过阻水作用改变植被区内外的流速分布与湍流结构，并在下游形成尾流区，进而显著影响悬浮泥沙的输移与沉积。水槽试验表明，挺水植被斑块紧邻下游的低流速、弱湍流环境有利于泥沙净沉积，而远尾流区增强的湍流则会抑制沉积~\citep{chen2012wake}。针对沉水植被的对比试验进一步发现，增加柔性叶片可显著延长横跨水槽斑块下游的沉积区，但对圆形斑块下游沉积区长度的影响甚微~\citep{hu2018wake}。可见，植株形态与空间布局共同支配植被斑块的水动力及泥沙响应。准确预测不同布局下的群体总阻力，不仅能为河岸与海岸生态修复中的植被布设提供量化依据，也有助于在大尺度水动力模型中更准确地参数化植被阻力~\citep{chen2012wake,hu2018wake,luhar2013scale}。
+
+% 总览图提前放在引言第一段之后，使 LaTeX 更早安排这张跨栏图片。
+% figure* 表示跨双栏；[t] 允许页顶放置；centering 用于居中。
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\WideFigureWidth]{asserts/mainfig.png}% 图片路径相对于本文件；宽度使用文件开头的集中参数。
+  \caption{刚柔组合式仿生水生植物群体阻力的物理引导预测框架。}% 图题置于图片下方。
+  \label{fig:overview}% 标签置于 caption 后，便于自动编号。
+\end{figure*}
+
+% 正文段落2：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+在单株尺度上，刚柔组合式植株的刚性茎秆在水流中基本维持原状，而柔性叶片则会随流弯曲，改变迎流投影面积及叶片与来流的夹角，即发生流固重构~\citep{zhu2026drag}。叶片的平衡姿态由水动力载荷、弹性恢复力与浮力共同决定：水动力较弱时，叶片近似直立，阻力大致与流速平方成正比；随着弯曲加剧，阻力与流速的关系逐渐偏离平方律~\citep{luhar2011reconfiguration}。围绕多叶片水动力响应，前人相继揭示了恒定流下同株叶片间的遮蔽效应~\citep{zhang2020reconfiguration}，并建立了波浪作用下茎秆与叶片变形及整株受力的力学模型~\citep{zhang2021wave}。针对恒定流中的刚柔组合式植株，Zhu 等将刚性茎秆阻力与变形叶片阻力分开求解，并引入了同株不同叶片列间的遮蔽修正~\citep{zhu2026drag}，为估算单株孤立阻力奠定了可靠的物理基础。
+
+% 正文段落3：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+进入群体尺度后，相邻植株会显著改变单株所处的局部流场。当下游植株落入上游植株的低速尾流区时，其阻力随之减小，形成尾流遮蔽效应；而横向并排的植株会压缩过水断面，促使株间局部流速升高、阻力增大，即横向阻塞效应。刚性挺水阵列试验表明，遮蔽效应主要由顺流向间距控制，而阻塞效应则与横向间距密切相关~\citep{liu2024drag}。在刚柔组合式群体中，这一耦合更为复杂：邻株引起的局部流速变化会改变叶片弯曲程度，而叶片重构反过来又会重塑过水通道形态~\citep{zhu2026drag,kim2024flow}。因此，即便株数、抗弯刚度与来流速度完全相同，群体总阻力仍会随空间布局显著变化，并偏离各株孤立阻力的简单叠加。
+
+% 正文段落4：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+现有群体或斑块尺度的阻力建模多依赖空间平均或理想化阵列假设。针对刚性圆柱阵列，学者们相继发展了多种解析与半经验模型：Tanino 和 Nepf 采用空间平均阻力系数表征随机阵列~\citep{tanino2008drag}；Sonnenwald 等基于圆柱直径、固相体积分数及孔隙流速雷诺数建立了经验整体阻力公式~\citep{sonnenwald2019estimating}；Etminan 等依据质量守恒估算收缩断面局部流速，将冠层阻力与单圆柱阻力定律相联系~\citep{etminan2017model}；Liu 和 Wang 则综合横向阻塞因子与顺流向遮蔽因子，构建了统一参考流速模型~\citep{liu2024drag}。这类模型无需训练即可低成本预测均匀刚性阵列的平均阻力，但直接推广至含柔性叶片、布局不规则的有限群体时存在明显局限（后文亦选取后三种刚性圆柱公式作为简化物理基线加以对比）。为刻画柔性植被的群体效应，Luhar 和 Nepf 结合冠层内外平均流速将叶片重构与斑块阻力相关联~\citep{luhar2013scale}，Kim 等则数值模拟了均匀二维阵列中柔性叶片间的流固耦合~\citep{kim2024flow}。尽管直接耦合求解能精细刻画局部流场与叶片变形，但逐工况计算代价高昂，难以用于大规模布局比选。因此，亟需一种兼顾单株物理机理与群体空间交互的高效预测方法。
+
+% 正文段落5：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+物理引导的机器学习为此提供了有效途径。这一范式已在多个流体与水环境问题中展现出显著优势：在计算流体动力学中，将机器学习嵌入数值求解器可大幅提升粗网格模拟精度~\citep{kochkov2021cfd}；在水环境建模中，引入过程模型与能量守恒约束能够有效引导深度学习预测湖泊垂向水温~\citep{read2019process}。借鉴上述思路，本文先由力学模型提供各株的孤立参考阻力，再依托群体试验数据学习群体环境对单株阻力的修正规律。鉴于株间水动力耦合高度依赖相对几何位置，网络结构须具备按空间关系聚合邻株信息的能力。Transformer 的自注意力机制天然擅长对集合元素进行动态加权聚合~\citep{vaswani2017attention}，并已成功拓展至复杂几何域上的物理场求解~\citep{wu2024transolver}。进一步借鉴旋转位置编码（RoPE）与相对位置表示~\citep{su2024roformer,shaw2018relative}，本文在注意力权重计算与消息传递两个环节同时显式引入株间相对几何关系，使模型既能辨识上下游遮蔽顺序，又能捕捉横向间距与中心距对局部流场的调制作用。
+
+% 正文段落6：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+图~\ref{fig:overview} 给出了本文恒定流群体阻力预测两阶段框架的整体流程。第一阶段采用~\citet{zhu2026drag} 的刚柔组合式单株模型，综合计入茎秆阻力、叶片重构及同株叶片列间遮蔽，计算各株的孤立参考阻力；第二阶段利用空间 Transformer，结合单株属性、株间相对位置与全局来流条件，预测每株的阻力修正系数，最终经加权求和输出群体总阻力。后续研究将基于筛选得到的 287 个有效试验工况，系统检验物理参考阻力的引入方式与空间几何编码对群体阻力预测精度的影响。
+
+
+
+
+% 原稿小节 2：使用 section 自动生成层级编号，避免手写编号重复。
+\section{研究方法}
+\label{sec:2}
+
+% 原稿小节 2.1：使用 subsection 自动生成层级编号，避免手写编号重复。
+\subsection{模型架构}
+\label{sec:2-1}
+
+% 模型架构仅分为两个小节。第一小节依据图中箭头，从输入编码讲到系数输出。
+\subsubsection{植株阻力修正系数的预测}
+\label{sec:2-1-1}
+
+图~\ref{fig:spatial-network} 展示了空间 Transformer 的整体网络结构，图~\ref{fig:plant-geometry} 给出了群体朝向及株间相对位移的几何定义。针对包含 \(N\) 株植株的群体，模型为第 \(i\) 株预测无量纲修正系数 \(c_i\)，用以修正该株在相同拖曳速度与朝向下的单株孤立参考阻力 \(F_i^{\mathrm{iso}}\)。
+
+% 跨双栏架构图放在系数预测小节的首次引用之后，图中的模块对应后续各段。
+\begin{figure*}[t]
+  \centering
+  % 上排全宽放置空间 Transformer 架构图，下排按各自宽高比等高并列放置群体参数与单株参数定义图（总宽与上排 0.96\textwidth 对齐）。
+  \subfloat[\label{fig:spatial-network}]{\includegraphics[width=0.96\textwidth]{asserts/model_architecture.png}}\\[0.5em]
+  \subfloat[\label{fig:plant-geometry}]{\includegraphics[width=0.515\textwidth]{asserts/fig2_geometry.pdf}}\hspace{0.025\textwidth}%
+  \subfloat[\label{fig:single-plant}]{\includegraphics[width=0.420\textwidth]{asserts/single_plant.jpg}}
+  \caption{空间 Transformer 架构与几何参数定义。(a) 空间 Transformer 架构：植株编码器与全局编码器分别提取单株特征与全局来流条件，经 \(L\) 个空间交互模块传递株间信息后，由共享预测头输出各株的正值修正系数 \(c_i\)。(b) 群体几何参数定义（俯视图）：方位角 \(\theta\) 自竖直向下的 \(0^\circ\) 基准方向顺时针量取；由植株 \(i\) 指向植株 \(j\) 的相对位移分解为有符号顺流向位移 \(\Delta x_{ij}\)、横向间距 \(|\Delta y_{ij}|\) 与中心距 \(\|\Delta\mathbf p_{ij}\|_2\)。(c) 单株刚柔组合模型几何参数定义（左为侧视图，右为俯视图）：示出直立刚性圆柱茎秆（浸没高度 \(H_s\)、直径 \(D_s\)，文中分别记为 \(H\)、\(d\)）及周向间隔 \(120^\circ\) 均布的三列柔性矩形叶片（叶长 \(L\)、叶宽 \(h\)、叶厚 \(t\)，文中分别记为 \(L_b\)、\(b\)、\(t_b\)）与相对来流基准线的方位角 \(\theta\)。}
+  \label{fig:architecture}
+\end{figure*}
+
+% 图左侧：每株的局部输入和整组共享的条件分别编码，坐标留给注意力模块使用。
+\emph{输入编码。}
+群体中第 \(i\) 株植株的中心坐标为 \(\mathbf p_i=(x_i,y_i)\)（以网格中心距 \(l_g\) 归一化），朝向为 \(\theta_i\)，抗弯刚度为 \(EI_i\)；全局输入为全群体共用的拖曳速度 \(U\) 和安装板方位角 \(\theta\)。由于试验中安装板整体旋转，各株朝向均满足 \(\theta_i=\theta\)，而同群体内不同植株可配置不同刚度的叶片材料。模型通过两个多层感知机（MLP）分别完成单株与全局编码：权重共享的植株编码器 \(f_p\) 为每株生成初始特征 \(\mathbf h_i^{(0)}\)，全局编码器 \(f_g\) 提取群体共享的条件向量 \(\mathbf g\)：
+\begin{equation}
+  \begin{aligned}
+    \mathbf h_i^{(0)}
+      &= f_p\!\left(\sin\theta_i,\cos\theta_i,\ln \tfrac{EI_i}{EI_{\rm ref}}\right),\\
+    \mathbf g &= f_g\!\left(\tfrac{U-\mu_{\rm tr}}{\sigma_{\rm tr}},
+                             \sin\theta,\cos\theta\right).
+  \end{aligned}
+  \label{eq:method-encoders}
+\end{equation}
+其中，参考刚度 \(EI_{\rm ref}\) 取 3 种材料的中间值，使对数刚度比以 0 为中心分布；角度采用正余弦编码以消除 \(0^\circ/360^\circ\) 边界间断；流速均值 \(\mu_{\rm tr}\) 与标准差 \(\sigma_{\rm tr}\) 均仅由当前折的训练集统计得到。\(f_p\) 与 \(f_g\) 均采用 SiLU 激活函数，输出维度均为 \(D\)（各层维度及超参数汇总于表~\ref{tab:training}）。
+
+% 图中部入口：先归一化，再用全局条件逐通道调节特征；四层各有独立参数。
+\emph{全局来流条件调制。}
+植株特征依次经过 \(L\) 个参数独立的空间交互模块。在每个模块入口处，特征先经层归一化校准通道尺度，再通过逐特征线性调制（FiLM）融入全局条件 \(\mathbf g\)~\citep{perez2018film}：
+\begin{equation}
+  \mathcal M_{\mathbf g}(\mathbf z)
+    =[\mathbf1+\boldsymbol\gamma(\mathbf g)]\odot\mathbf z
+      +\boldsymbol\beta(\mathbf g),
+  \label{eq:method-film}
+\end{equation}
+其中 \(\odot\) 表示逐元素相乘。网络对 \(\mathbf g\) 设置独立的线性投影，分别为归一化特征以及下文两个值向量分支生成专属缩放因子 \(\boldsymbol\gamma(\mathbf g)\) 与偏移量 \(\boldsymbol\beta(\mathbf g)\)。上述投影层均采用零初始化，确保训练初期各处 FiLM 退化为恒等映射，以稳定优化过程。
+
+% 图中部上支路：旋转查询和键，按允许的上游及同横截面邻株计算归一化注意力权重。
+\emph{空间注意力权重。}
+每个交互模块包含 \(n_h\) 个注意力头，单头特征维度 \(d_h=D/n_h\)。在每个注意力头中，经归一化与调制的特征被线性投影为目标植株的查询向量 \(\mathbf q_i\in\mathbb R^{d_h}\) 和源植株的键向量 \(\mathbf k_j\in\mathbb R^{d_h}\)~\citep{vaswani2017attention}。随后引入二维旋转位置编码（RoPE），对查询和键施加与坐标相关的正交旋转 \(R_i=R(x_i,y_i)\)~\citep{su2024roformer}：前 \(d_h/2\) 维编码顺流向坐标 \(x_i\)，后 \(d_h/2\) 维编码横向坐标 \(y_i\)；沿任一坐标轴，坐标 \(p\) 使第 \(r\) 对通道（\(r=0,\ldots,d_h/4-1\)）旋转 \(p\,b_{\mathrm{rope}}^{-4r/d_h}\) 弧度，其中 \(b_{\mathrm{rope}}\) 为频率基数。由此，查询与键的点积通过 \(R_i^\top R_j\) 自然耦合了两株间的相对位移。
+
+鉴于尾流扰动沿顺流向向下游传播，模型通过方向掩码限制信息传递范围。规定 \(x\) 越大越靠近上游，则允许向植株 \(i\) 传递信息的源植株集合定义为 \(\mathcal U_i=\{j:x_i-x_j\leq\delta_x\}\)，涵盖上游植株、同横断面植株及其自身（容差 \(\delta_x\) 用以吸收坐标旋转带来的浮点舍入误差）。注意力得分 \(e_{ij}\) 与归一化权重 \(a_{ij}\) 按下式计算：
+\begin{equation}
+  \begin{aligned}
+    e_{ij}&=(R_i\mathbf q_i)^\top(R_j\mathbf k_j)/\sqrt{d_h},\\
+    a_{ij}&=\frac{\exp(e_{ij})}{\sum_{k\in\mathcal U_i}\exp(e_{ik})},
+            \qquad j\in\mathcal U_i .
+  \end{aligned}
+  \label{eq:method-attention}
+\end{equation}
+集合 \(\mathcal U_i\) 之外的权重置零。
+
+% 图中部下支路：普通值表征来源植株，相对值表征一对植株的位移；两者按同一权重汇总。
+\emph{值向量与相对几何消息传递。}
+除自身特征投影得到的值向量 \(\mathbf v_j\) 外，每个源植株 \(j\) 还向目标植株 \(i\) 传递依赖于二者相对位置的关系向量 \(\mathbf r_{ij}\)~\citep{shaw2018relative}。记相对位移 \(\Delta\mathbf p_{ij}=\mathbf p_j-\mathbf p_i\)，将其构造为三元组 \((\Delta x_{ij},|\Delta y_{ij}|,\|\Delta\mathbf p_{ij}\|_2)\)（依次表征有符号顺流向位移、横向间距与中心距），经相对几何编码 MLP 映射为 \(D\) 维特征并均分至 \(n_h\) 个注意力头。以波浪号表示各自施加 FiLM 调制后的向量，单个注意力头聚合得到的消息为
+\begin{equation}
+  \mathbf m_i=\sum_{j\in\mathcal U_i}a_{ij}
+       \bigl(\widetilde{\mathbf v}_j+\widetilde{\mathbf r}_{ij}\bigr).
+  \label{eq:method-message}
+\end{equation}
+其中令自连接的相对位置项 \(\widetilde{\mathbf r}_{ii}=\mathbf0\)。引入 \(\widetilde{\mathbf r}_{ij}\) 后，即便不同目标植株对同一上游源植株分配相同的注意力权重，仍能依据各自的相对空间位置接收到差异化的流场扰动信息。
+
+% 图中部出口：拼接多个头，更新残差，再经前馈层处理，作为下一层输入。
+\emph{残差连接与前馈网络。}
+\(n_h\) 个注意力头的输出拼接后经线性层映射回 \(D\) 维，与模块输入作第一次残差相加；随后依次经过层归一化、FiLM 调制及逐株前馈网络（隐藏层维度 \(d_{\mathrm{ff}}\)，采用 GELU 激活函数），完成第二次残差更新后送入下一模块。训练期间按失活率 \(p_{\mathrm{drop}}\) 施加 Dropout。当同一批次包含不同株数的群体时，通过掩码屏蔽填充位对注意力计算的干扰，并在每次特征更新后将其置零。
+
+% 图右侧：每株共享预测头输出正系数，再与固定单株参考力组合得到可观测的总阻力。
+\emph{系数预测头。}
+第 \(L\) 个模块输出的特征经共享预测头映射为标量 \(z_i\)，经区间 \([-z_{\max},z_{\max}]\) 截断限幅与指数变换得到正值修正系数 \(c_i\)，进而加权求和得到群体总阻力预测值：
+\begin{equation}
+  \label{eq:drag-prediction}
+  \begin{aligned} c_i &= \exp[\operatorname{clip}(z_i,-z_{\max},z_{\max})], \\ \widehat F &= \sum_{i=1}^{N}c_iF_i^{\mathrm{iso}}. \end{aligned}
+\end{equation}
+预测头末端线性层采用零初始化，使训练起始时各株满足 \(c_i=1\)，初始预测退化为单株孤立阻力之和。
+
+% 第二小节：根据 Zhu 等的原文，仅概述单株模型的茎秆阻力、叶片重构与同株遮蔽。
+\subsubsection{单株阻力的预测}
+\label{sec:2-1-2}
+
+% 单株几何：结合图2(b)说明刚性茎秆、三列叶片排布、根部安装方位与单株求解器。
+本文基于~\citet{zhu2026drag} 的恒定流单株模型计算植株 \(i\) 在未受扰动来流 \(U\) 下的孤立参考阻力 \(F_i^{\mathrm{iso}}\)。如图~\ref{fig:single-plant} 所示，单株模型由直径 \(d\)、浸没高度 \(H\) 的直立刚性圆柱茎秆，以及环绕茎秆周向均布（间隔 \(120^\circ\)）的 3 列柔性矩形叶片构成。同列叶片沿不同高度错落布置且未变形时朝向一致；植株旋转 \(\theta_i\) 后，3 列叶片相对来流的安装方位角分别为 \((\theta_i+60^\circ)\bmod 360^\circ\)、\((\theta_i+180^\circ)\bmod 360^\circ\) 与 \((\theta_i+300^\circ)\bmod 360^\circ\)。每列包含 \(n_b\) 片长 \(L_b\)、宽 \(b\)、厚 \(t_b\)、抗弯刚度 \(EI_i\) 的叶片，具体几何参数列于表~\ref{tab:equipment}。
+
+% 叶片重构：定义梁的固定端、自由端和局部角度，解释载荷与弯曲如何相互决定。
+流速变化时，刚性茎秆的迎流投影面积 \(dH\) 保持恒定；对于柔性叶片，模型在每列中选取单片代表性叶片，将其简化为根部固支、叶尖自由的 Euler--Bernoulli 悬臂梁以求解稳态弯曲构型。记 \(s\) 为沿叶片自叶根起算的弧长坐标，\(\psi_k(s)\) 为第 \(k\) 列叶片在 \(s\) 处与来流的夹角，则局部法向流速分量为 \(u_{\perp,k}(s)=U\sin\psi_k(s)\)。求解器从初始安装方位角出发，依据抗弯刚度 \(EI_i\) 迭代更新水动力载荷与梁弯曲形态，直至在给定流速下达到流固平衡。
+
+% 原论文以投影面积和端角近似整列受力；明确本文参考力实际采用的沿叶片积分写法。
+与~\citet{zhu2026drag} 采用投影面积 \(b\int_0^{L_b}|\sin\psi_k(s)|\,\mathrm ds\) 及叶尖角经验阻力系数的近似做法不同，本文直接沿稳态叶片构型对分布法向载荷积分。记水的密度为 \(\rho\)，叶片阻力系数为 \(C_b\)，则第 \(k\) 列叶片的单位长度有符号载荷 \(q_k(s)\) 及无遮蔽总受力 \(D_k\) 分别为
+\begin{equation}
+  \begin{aligned}
+    q_k(s) &= \tfrac12\rho C_b b\,u_{\perp,k}(s)|u_{\perp,k}(s)|,\\
+    D_k &= n_b\left|\int_0^{L_b}q_k(s)\,\mathrm ds\right|.
+  \end{aligned}
+  \label{eq:isolated-blade-load}
+\end{equation}
+
+% 同株遮蔽与总力：给出实际使用的角差系数，并区别于上一小节的株间修正。
+同株不同叶片列之间亦存在尾流遮蔽效应。计算中第 1、3 列保持无遮蔽受力（\(S_1=S_3=1\)），第 2 列则依据其与第 1 列叶尖角之差 \(\Delta\psi=|\psi_2(L_b)-\psi_1(L_b)|\) 引入遮蔽因子 \(S_2=0.4+0.6\min(\Delta\psi/120^\circ,1)\)：两列叶尖同向时遮蔽最强（受力衰减至 40\%），夹角达 \(120^\circ\) 及以上时遮蔽消失。累加茎秆与 3 列叶片的阻力，即得单株时均孤立参考阻力：
+\begin{equation}
+  F_i^{\mathrm{iso}}=\tfrac12\rho C_c d H U^2
+                      +\sum_{k=1}^{3} S_k D_k,
+  \label{eq:method-isolated}
+\end{equation}
+其中 \(C_c\) 为茎秆阻力系数。\(F_i^{\mathrm{iso}}\) 已内嵌单株重构与同株叶列遮蔽效应，式~\eqref{eq:drag-prediction} 中的修正系数 \(c_i\) 则专门刻画邻株存在所引发的群体水动力修正。
+
+% 实验装置（调整至模型架构之后）
+\subsection{实验装置}
+\label{sec:2-3}
+
+\subsubsection{仿生水生植株与群体构型}
+\label{sec:2-3-1}
+
+% 区分实物刚度类别、排列与物理求解器的几何输入；缺少的试样量测集中列在参数表。
+每株仿生植株均由刚性支撑杆和柔性叶片组成，叶片选用 3 种不同抗弯刚度 \(EI\) 的材料。旋转安装板改变来流方位角时，各株的相对位置与材料配置保持不变，便于在固定刚度空间分布下考察迎流角度对群体受力的影响。植株几何与材料参数列于表~\ref{tab:equipment}。
+
+安装板按六边形网格布置 \(N_{\mathrm{slot}}\) 个安装位，以中央孔位为坐标原点。试验共设计 17 种群体布局，涵盖 9 种群体规模（布局与株数分布详见表~\ref{tab:equipment}）。图~\ref{fig:configurations} 给出了全部 17 种构型在 \(0^\circ\) 基准方位下的俯视排布、三类叶片抗弯刚度分布及相邻孔位中心距 \(l_g\)。
+
+% 原稿图4：单株与刚度测量：照片及尺寸图应标出刚性支架、三列叶片和三类抗弯刚度。
+% 启用方式：填写空花括号中的图片文件名，并取消以下整个环境每行开头的一个百分号。
+% figure 为单栏图，figure* 为跨双栏图；[!t] 建议页顶放置；centering 用于居中。
+% \begin{figure}[!t]
+%   \centering
+%   \includegraphics[width=\SingleFigureWidth]{}% TODO：在空花括号内填入图片文件名。
+%   \caption{仿生植株的几何结构与抗弯刚度测量，图中标示刚性支架、各列叶片和刚度类别。}% 图题置于图片下方。
+%   \label{fig:specimen}% 标签置于 caption 后，便于自动编号。
+% \end{figure}
+
+% 原稿图5：群体构型：绘制17种构型俯视图，标注株数、空位、材料、实际间距及0度基准。
+% figure 为单栏图，figure* 为跨双栏图；[!t] 建议页顶放置；centering 用于居中。
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=\WideFigureWidth]{asserts/fig_configurations.pdf}% 图片路径相对于本文件；宽度使用文件开头的集中参数。
+  \caption{17 种植株构型的俯视示意图（\(\theta=0^\circ\) 基准方位），标示各构型的株数 \(N\)、空位、三类叶片抗弯刚度（\(EI_1\)--\(EI_3\)）、周向 \(120^\circ\) 均布的三列叶片及相邻孔位中心距 \(l_g=0.075\)~m。}% 图题置于图片下方。
+  \label{fig:configurations}% 标签置于 caption 后，便于自动编号。
+\end{figure*}
+
+\subsubsection{水槽与拖曳系统}
+\label{sec:2-3-2}
+
+% 说明拖曳水槽、运动机构与拖车速度输入；具体几何尺寸汇总于表 tab:equipment。
+拖曳试验在西湖大学拖曳水槽中开展。水槽上方配备由纵横向拖车与伺服驱动偏航转台构成的平面运动拖曳平台，自带平动与旋转自由度，可精确控制试件在静水中的运动速度与迎流姿态。试验中，六轴测力传感器与植株群安装板依次固连于偏航转台下方：先由偏航转台将传感器与植株群整体旋转并锁定至目标方位角 \(\theta\)，再由纵向拖车带动试件沿静水作匀速直线滑行，并以拖车名义速度作为物理模型与学习模型的来流速度输入 \(U\)。水槽尺寸、试验水温、茎秆浸没长度 \(H\)（用于计算式~\eqref{eq:method-isolated} 中的茎秆迎流面积）及相邻安装位中心距 \(l_g\)（用于无量纲格点坐标与物理间距的换算）均汇总于表~\ref{tab:equipment}。
+% TODO：如有需要，补充工作水深、边界净距与试件连接件细节。
+
+% 原稿图6：实验装置：展示拖曳系统整体布局，并标明来流方向、传感器方向和0度姿态的对应关系。
+% 启用方式：填写空花括号中的图片文件名，并取消以下整个环境每行开头的一个百分号。
+% figure 为单栏图，figure* 为跨双栏图；[!t] 建议页顶放置；centering 用于居中。
+% \begin{figure}[!t]
+%   \centering
+%   \includegraphics[width=\SingleFigureWidth]{}% TODO：在空花括号内填入图片文件名。
+%   \caption{水槽、拖曳系统、植株安装方式、力传感器及运动测量系统概览。}% 图题置于图片下方。
+%   \label{fig:setup}% 标签置于 caption 后，便于自动编号。
+% \end{figure}
+
+\subsubsection{阻力测量}
+\label{sec:2-3-3}
+
+% 说明六分量应变式测力传感器及顺流向阻力的取得方式；传感器型号、量程与精度见表 tab:equipment。
+植株群承受的水动力载荷由一台六分量应变式测力传感器（型号、量程与精度见表~\ref{tab:equipment}）以采样率 \(f_{\mathrm{samp}}\) 连续采集，同步记录三向力（\(F_X,F_Y,F_Z\)）与三向力矩；将水平力分量换算至统一参考坐标系后，取沿拖曳方向的分量作为群体顺流向阻力。设备与试样参数集中列于表~\ref{tab:equipment}。
+% TODO：如有需要，补充试前调零、空架扣除与同步触发方式。
+
+% 数据采集与数据集构建（调整至实验装置之后）
+\subsection{数据采集与数据集构建}
+\label{sec:2-4}
+
+\subsubsection{试验工况与拖曳过程}
+\label{sec:2-4-1}
+
+% 先按单次拖曳的时间顺序说明操作，再列出各工况和重复次数。
+每次试验（以拖车启动时刻为 \(t=0\)），各档名义速度 \(U\) 下的单次拖曳依次经历以下 3 个阶段（各阶段时长及采样点数见表~\ref{tab:equipment}）：
+
+\begin{itemize}
+  \item \textbf{加速段：}拖车带动植株群由静止平稳匀加速至目标速度 \(U\)，以减小起步冲击对水面的扰动；
+  \item \textbf{匀速段：}拖车以速度 \(U\) 匀速运行，为避开起步过渡与尾部减速波动，截取匀速段中部的稳态时窗（各通道共 \(N_s\) 个采样点）计算时均顺流向阻力；
+  \item \textbf{减速段：}匀速段结束后，拖车平稳匀减速至静止。
+\end{itemize}
+
+% 工况由构型、整组方位角与名义速度共同确定；两轮拖曳合并成一个标签。
+试验矩阵覆盖全部 17 种布局、6 个等间隔方位角及 3 档名义拖曳速度 \(U\)（具体取值见表~\ref{tab:equipment}），共计 306 组工况；每组工况重复拖曳 2 次，累计完成 612 次拖曳。
+% TODO：原始实验日志中补充工况顺序、随机化方式及配对两轮的时间间隔。
+
+\subsubsection{信号处理与配对试验筛选}
+\label{sec:2-4-2}
+
+% 完整文件先检查数值有效性；截取稳态窗后，六个通道分别低通、截尾、求均值。
+截取稳态时窗前先校验全部 6 个通道采样值的数值有效性，并整对剔除原始记录明显截断（总采样点数低于 11,000，正常完整记录约 12,200 点）或无法覆盖目标稳态时窗的工况；对完整记录截取匀速段中部的 2.5~s 稳态时窗后，逐通道施加截止频率为 \(f_{\mathrm{cut}}\) 的 Butterworth 正反向零相位低通滤波，在滤除高频噪声的同时避免引入相位偏移（滤波器阶数与 \(f_{\mathrm{cut}}\) 见表~\ref{tab:equipment}）。
+
+随后将每个通道匀速段内的 \(N_s\) 个滤波采样值升序排列（记为 \(v_{(r)}\)），首尾各剔除 \(k=\lfloor\alpha_{\mathrm{trim}}N_s\rfloor\) 个极值后计算截尾均值（截尾比例 \(\alpha_{\mathrm{trim}}\) 见表~\ref{tab:equipment}）：
+\begin{equation}
+  \bar v_{\rm trim}=\frac{1}{N_s-2k}\sum_{r=k+1}^{N_s-k}v_{(r)}.
+  \label{eq:method-trim}
+\end{equation}
+按相同顺序求得水平力均值 \(F_X,F_Y\) 后，依据试验方位角 \(\theta\)（俯视顺时针为正）旋转至 \(0^\circ\) 参考坐标系：
+
+% 传感器坐标旋转：theta为完整实验角度，将FX与FY转换为0度参考系中的两个水平分量。
+\begin{equation}
+  \label{eq:force-rotation}
+  \begin{aligned} F_{X0} &= F_X\cos\theta+F_Y\sin\theta, \\ F_{Y0} &= -F_X\sin\theta+F_Y\cos\theta. \end{aligned}
+\end{equation}
+
+% 分清传感器坐标转换、重复性筛选和植株坐标旋转三个不同步骤。
+其中有符号分量 \(F_{X0}\) 即为该次拖曳的顺流向阻力。
+% TODO：装置示意图补录传感器正向、物理零度标记与模型来流方向的对应关系。
+
+记同一工况两次完整拖曳的顺流向阻力为 \(F_1,F_2\)，以对称相对差异评估试验重复性：
+\begin{equation}
+  r_{\rm pair}=\frac{2|F_1-F_2|}{|F_1|+|F_2|}\times100\%.
+  \label{eq:method-repeatability}
+\end{equation}
+保留满足 \(r_{\rm pair}\le r_{\max}\) 的配对工况（筛选阈值 \(r_{\max}\) 见表~\ref{tab:equipment}），以其算术均值 \(F=(F_1+F_2)/2\) 作为实测阻力标签，并以样本标准差 \(s=|F_1-F_2|/\sqrt2\) 表征测量重复性。
+
+最后将各保留工况的实测阻力与拖曳速度、各株坐标及抗弯刚度关联入库。由于六边形网格具备 \(60^\circ\) 旋转对称性，各株的无量纲格点坐标可直接按式~\eqref{eq:force-rotation} 中的同一方位角 \(\theta\) 旋转读取，单株抗弯刚度随其安装位置同步转动。
+
+% 实验矩阵与筛选统计：跨双栏三线表；表号按新的正文顺序自动生成。
+% caption 为表题，置于表格上方；label 为供正文 ref 使用的稳定标签。
+\begin{table*}[!t]
+  \caption{6 个方位角下基于 2.5~s 稳态时窗的试验工况筛选统计}
+  \label{tab:screening}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{\TableColumnPadding}
+  \renewcommand{\arraystretch}{\TableRowStretch}
+  \begin{tabularx}{\TableWidth}{@{}>{\hsize=0.85\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=0.8\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=0.95\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=1.45\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=1.2\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=0.75\hsize\linewidth=\hsize\raggedleft\arraybackslash}X@{}}
+    \toprule
+    名义速度 (m/s) & 拖曳次数 & 配对工况数 & 配对差异超 15\% 组数 & 记录过短组数 & 保留工况数 \\
+    \midrule
+    0.2 & 204 & 102 & 11 & 3 & 88 \\
+    0.3 & 204 & 102 & 3 & 2 & 97 \\
+    0.4 & 204 & 102 & 0 & 0 & 102 \\
+    合计 & 612 & 306 & 14 & 5 & 287 \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+\subsubsection{数据质量与重复性}
+\label{sec:2-4-3}
+
+% 先排除原始记录过短的配对工况，再对其余工况计算重复拖曳相对差异。
+表~\ref{tab:screening} 汇总了 306 个配对工况的质量筛选结果。共有 5 个工况因单次原始记录过短被整对剔除（含 3 个未能覆盖稳态时窗的极短记录及 2 个总采样点数不足 11,000 的截断记录）；在其余 301 个完整工况中，配对相对差异的中位数为 2.18\%、第 95 百分位数为 12.64\%，另有 14 个工况因差异超过 \(r_{\max}\) 被剔除（0.2~m/s 下 11 个，0.3~m/s 下 3 个），而 0.4~m/s 下的全部 102 个工况均通过筛选。最终保留的 \(M=287\) 个有效工况（三档速度下依次为 88、97 和 102 个）完整覆盖全部 17 种布局与 6 个方位角，实测群体阻力介于 0.490--6.200~N 之间，中位数为 2.065~N。
+
+% 训练与评估（调整至数据采集与数据集构建之后）
+\subsection{训练与评估}
+\label{sec:2-2}
+
+\subsubsection{训练目标}
+\label{sec:2-2-1}
+
+% 相对误差按工况等权计算；分母下限由本折训练样本决定。
+不同拖曳速度与群体规模下的阻力跨度较大，相同的绝对残差在低载荷与高载荷工况中的相对意义截然不同。为此，两种 Transformer 架构均采用带分母下限保护的均方相对误差作为训练损失：
+
+% 相对误差损失：B为批大小，F_b为实测总力，epsilon_tr为训练子集确定的分母下限。
+\begin{equation}
+  \label{eq:training-loss}
+  \mathcal L=\frac1B\sum_{b=1}^{B}
+\left[\frac{\widehat F_b-F_b}{\max(|F_b|,\varepsilon_{\mathrm{tr}})}\right]^2.
+\end{equation}
+
+% 分母下限同时用于训练和选择检查点，独立的测试指标使用原始预测。
+其中，\(B\) 为批大小，\(F_b\) 为工况 \(b\) 两次配对拖曳的实测阻力均值；分母下限 \(\varepsilon_{\rm tr}\) 由当前折训练集的正阻力低分位数确定（定义见表~\ref{tab:training}），既保证高载荷工况按相对误差等权优化，又防止小阻力样本放大绝对误差的梯度权重。验证损失沿用同一 \(\varepsilon_{\rm tr}\)，而测试阶段各项误差指标均直接基于以牛顿为单位的原始预测值计算。
+
+\subsubsection{优化与数据增强}
+\label{sec:2-2-2}
+
+% 说明学习率调度、每折随机种子、检查点选择与镜像增强的实际执行顺序。
+模型采用 AdamW 优化器训练~\citep{loshchilov2019adamw}，设定基础学习率 \(\eta_0\)、权重衰减系数 \(\lambda_w\)、批大小 \(B\) 与最大训练轮数 \(E_{\max}\)（对应总优化步数 \(T\)）。学习率经线性预热（预热步数 \(T_{\mathrm{warm}}\)）后按余弦曲线退火衰减，每次参数更新前将梯度范数裁剪至 \(g_{\max}\) 以内。每轮结束后评估验证损失，若连续 \(E_{\mathrm{pat}}\) 轮无改善则提前终止训练，并加载验证损失最低时的模型权重用于测试折推理。\(K\) 折交叉验证（\(k=0,\ldots,K-1\)）的随机种子依次设为 \(s_0+k\)，具体训练超参数汇总于表~\ref{tab:training}。
+% TODO：如需复现实验耗时，补录运行设备、软件版本和每折独立耗时。
+
+为利用流场的横向对称性，在完成数据集划分后，对训练集中每个工况构造一个沿顺流向对称的镜像样本：将各株坐标 \((x_i,y_i)\) 映射为 \((x_i,-y_i)\)，整体及单株方位角分别取负并对 \(360^\circ\) 取模，各株抗弯刚度保持不变。基于对称布局在来流方向受力等价的物理假设，镜像样本沿用原拖曳速度与顺流向阻力标签；同时重新计算镜像后的角度编码，并在系数修正模型中据此重算各株的孤立参考阻力。该镜像增强仅作用于训练集，使每折训练样本量翻倍。
+
+\subsubsection{交叉验证与误差指标}
+\label{sec:2-2-3}
+
+% 指定评估子集、两种划分各自回答的问题，以及如何汇总每个工况的独立测试预测。
+基于第~\ref{sec:2-4-3} 节筛选保留的 \(M\) 个有效工况，拟开展两种 \(K\) 折交叉验证（折数与验证集比例见表~\ref{tab:training}）。每个工况先将两次重复拖曳合并为单一实测阻力均值，再以工况为单位划分数据，且同一方案下所有学习模型共用完全相同的折次划分。第一种为随机工况划分：每折留出约 \(1/K\) 的工况作测试集，再从其余样本中按固定比例划出验证集；该方案允许同一布局的不同方位角或速度分别落入训练集与测试集，主要考察工况内插能力。
+
+第二种为按株数留组划分：外层测试与内层验证均以群体株数为单位整组留出。由于每种布局的株数固定，留出某一株数即同步隔离了对应布局，旨在检验模型对未见规模及未见布局的泛化能力。汇总 \(K\) 折留出折预测后，全部 \(M\) 个工况均获得严格的样本外预测值。
+
+记第 \(m\) 个测试工况的实测阻力为 \(F_m\)，有符号误差为 \(e_m=\widehat F_m-F_m\)（单位：N）。采用平均绝对误差（MAE）和均方根误差（RMSE）度量绝对偏差：
+\begin{equation}
+  \mathrm{MAE}=\frac1M\sum_m|e_m|,\qquad
+  \mathrm{RMSE}=\sqrt{\frac1M\sum_m e_m^2}.
+  \label{eq:method-absolute-errors}
+\end{equation}
+相对误差方面，平均绝对百分比误差（MAPE）取 \(100|e_m|/F_m\) 的均值；对称平均绝对百分比误差（sMAPE）定义为
+\begin{equation}
+  \mathrm{sMAPE}=\frac{100}{M}\sum_m
+            \frac{2|e_m|}{|F_m|+|\widehat F_m|}.
+  \label{eq:method-smape}
+\end{equation}
+拟合优度由决定系数 \(R^2=1-\sum_m e_m^2/\sum_m(F_m-\bar F)^2\) 衡量（\(\bar F\) 为被评估工况的实测阻力均值）。上述指标既在汇总测试工况上整体计算，也按拖曳速度分档统计；此外，引入有符号相对误差 \(100e_m/F_m\) 以判别高估或低估倾向。
+
+% 物理基线：先阐述动机（分别检验刚柔重构与空间交互的必要性），再给出刚性圆柱阵列公式与单株求和法。
+\subsubsection{物理基线}
+刚柔组合式植物群体的总阻力同时受单株刚柔重构与株间空间交互两重物理机制支配。为检验本文两阶段框架同时刻画这两类效应的必要性，本节构造两类互补的纯物理基线：一类为经典的刚性圆柱阵列解析模型，侧重描述群体空间阻塞与遮蔽，但将每株简化为竖直刚性圆柱而忽略柔性叶片及其弯曲重构；另一类为单株孤立阻力求和法，完整保留刚柔组合单株的叶片重构与同株叶列遮蔽，但忽略相邻植株间的空间水动力耦合。
+
+对于刚性圆柱物理基线，本文选取 3 种代表性阵列公式，按统一形式计算群体阻力：
+\begin{equation}
+F_{\mathrm{rigid}}=\tfrac12\rho N d H C_{D,\mathrm{ref}}U_{\mathrm{ref}}^2,
+\end{equation}
+其中 \(NdH\) 为全部浸水茎秆的迎流面积之和。记平面固相面积分数为 \(\phi\)（对等高圆柱亦即固相体积分数）。Sonnenwald 模型~\citep{sonnenwald2019estimating}采用孔隙流速 \(U_p=U_b/(1-\phi)\)，阻力系数取
+\begin{equation}
+C_{D,p}=2\left[\frac{6475d+32}{U_pd/\nu}+17d+3.2\phi+0.50\right],
+\end{equation}
+其中 \(d\) 以米计。Etminan 模型~\citep{etminan2017model}采用收缩断面流速 \(U_c=U_b/(1-\sqrt{2\phi/\pi})\) 及 \(C_{D,c}=1+10(U_cd/\nu)^{-2/3}\)。Liu--Wang 模型~\citep{liu2024drag}定义统一参考流速 \(U_{\mathrm{un}}=f_bf_sU_b\)，其中
+\begin{equation}
+f_b=\left(1-\frac{\pi d}{4S_y}\right)^{-1},\qquad
+f_s=\sqrt{1-\sqrt{d/S_x}},
+\end{equation}
+对应阻力系数为 \(C_{D,\mathrm{un}}=1+10(U_{\mathrm{un}}d/\nu)^{-2/3}\)。式中 \(S_x,S_y\) 分别为顺流向与横流向等效中心距；横向阻塞因子 \(f_b\) 随横向间距收窄而抬升参考流速，顺流向遮蔽因子 \(f_s\) 则随遮蔽增强而降低参考流速。3 种模型均以名义拖曳速度作 \(U_b\)，水运动黏度记为 \(\nu\)。
+
+% 用凸包面积与周长定义有限斑块面积；等效行列间距为本研究引入的几何近似。
+将理想阵列公式适配至有限不规则布局时，需先界定斑块的平面几何特征。对于前两种模型，将植株中心坐标换算为米并求其凸包，再将边界向外扩展半个网格间距 \(r=l_g/2\)；设非退化凸包面积与周长为 \(A_h,P_h\)，则扩展斑块面积及固相分数为
+\begin{equation}
+  A_{\rm patch}=A_h+rP_h+\pi r^2,\qquad
+  \phi=\frac{N\pi d^2}{4 A_{\rm patch}}.
+  \label{eq:method-patch}
+\end{equation}
+当植株中心共线时，扩展区域退化为两端呈半圆的条带。对于 Liu--Wang 公式，将顺流向与横流向中心坐标极差各加一个网格间距 \(l_g\) 作为两向跨度 \(W_x,W_y\)，将 \(\sqrt{NW_x/W_y}\) 四舍五入并截断至 \([1,N]\) 得到顺流向等效列数 \(n_x\)，相应等效行数为 \(N/n_x\)，从而确定 \(S_x=W_x/n_x\) 与 \(S_y=W_y/(N/n_x)\)。3 种刚性基线所采用的 \(d\)、\(H\)、\(\rho\) 及 \(\nu\) 均列于表~\ref{tab:equipment}。
+
+另一类物理基线为单株孤立阻力求和法，即直接叠加各株在未受扰动来流下的单株参考阻力：
+\begin{equation}
+  F_{\rm base}=\sum_{i=1}^{N} F_i^{\rm iso}.
+  \label{eq:method-iso-sum}
+\end{equation}
+该基线等价于将式~\eqref{eq:drag-prediction} 中的修正系数恒置为 \(c_i=1\)，用以隔离并凸显群体空间交互效应对总阻力的贡献。
+
+% 机器学习基线与消融实验：阐述对照动机，覆盖传统回归、纯数据驱动 Transformer 与空间编码消融。
+\subsubsection{机器学习基线与消融实验}
+为检验空间 Transformer 在处理不规则、可变规模植物群体及复杂空间耦合问题上的架构优势，本文基于 scikit-learn 构建了 4 种代表性传统机器学习基线，覆盖线性正则化、核回归、树集成与前馈神经网络，分别为岭回归、支持向量回归（SVR）、随机森林与多层感知机（MLP）~\citep{pedregosa2011scikit}。受限于传统模型需定长向量输入的特性，本文为安装板全部 \(N_{\mathrm{slot}}\) 个安装位各分配 6 维特征（占位标记、旋转后坐标 \(x,y\)、朝向正余弦及对数刚度比 \(\ln(EI_i/EI_{\rm ref})\)，空位全置零），再拼接拖曳速度 \(U\)，共组成 \(6N_{\mathrm{slot}}+1\) 维特征向量；占位标记用以区分空位与坐标或刚度编码恰好为零的实体植株。4 种基线均与 Transformer 共用相同的数据划分、训练集镜像增强与实测阻力标签；除随机森林保留原始特征尺度外，其余 3 种模型按各折训练集标准化输入特征（SVR 与 MLP 同步对目标值标准化并在预测后反算回牛顿），评估前统一将负预测值截断为零，具体超参数列于表~\ref{tab:training}。
+
+为进一步验证“物理参考先验 + 乘性系数修正”这一物理引导范式相较于纯数据驱动端到端学习的增益，本文构造了直接预测阻力的 Transformer 变体：该变体沿用完全相同的植株编码器与空间交互模块，仅将输出头改为直接预测各株受力 \(f_i=\ln(1+e^{z_i})\)（softplus 变换确保输出为正，单位：N），并以 \(\widehat F_{\rm direct}=\sum_{i=1}^{N} f_i\) 作为群体阻力预测。
+
+此外，为剖析模型显式利用株间空间关系的内部机制并量化两类几何编码的独立贡献，在系数修正模型框架下设计 3 组空间消融变体：停用 RoPE（式~\eqref{eq:method-attention} 中以单位阵替换 \(R_i\)）、停用相对几何值项（式~\eqref{eq:method-message} 中置 \(\widetilde{\mathbf r}_{ij}=\mathbf0\)）以及同时停用两者。各变体均保留相同的方向掩码与全局条件调制，以分别检验相对几何信息作用于注意力权重与消息传递内容时的贡献。
+
+% 方法部分的最后一个小节集中列出模型训练与设备试样参数。
+\subsection{模型与试验参数汇总}
+\label{sec:2-5}
+
+% 正文通过稳定标签引用两张参数表；表号由 LaTeX 按当前顺序自动生成。
+模型架构、训练及对照回归超参数汇总于表~\ref{tab:training}，试验设备、试样几何及信号处理参数汇总于表~\ref{tab:equipment}。
+
+% 两张参数表共用一个跨栏浮动块，保证相邻显示；各自保留独立 caption、label 与表号。
+\begin{table*}[!t]
+% 第一张表：模型与训练参数；包含正文引用的全部符号与具体取值。
+  \caption{模型与训练参数}
+  \label{tab:training}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{\TableColumnPadding}
+  \renewcommand{\arraystretch}{\TableRowStretch}
+  \begin{tabularx}{\TableWidth}{@{}>{\hsize=0.92\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=1.08\hsize\linewidth=\hsize\raggedright\arraybackslash}X@{}}
+    \toprule
+    参数与符号 & 取值 \\
+    \midrule
+    植株编码器 \(f_p\) / 全局编码器 \(f_g\) & 3\ensuremath{\rightarrow}128\ensuremath{\rightarrow}256 / 3\ensuremath{\rightarrow}64\ensuremath{\rightarrow}256（SiLU 激活函数） \\
+    特征维度 \(D\) / 模块数 \(L\) / 注意力头数 \(n_h\)（单头 \(d_h\)） & 256 / 4 / 8（\(d_h=32\)） \\
+    前馈网络隐藏维度 \(d_{\mathrm{ff}}\) / Dropout 率 \(p_{\mathrm{drop}}\) & 1,024（GELU） / 0.05 \\
+    相对几何编码器 / 预测头隐藏维度 & 3\ensuremath{\rightarrow}64\ensuremath{\rightarrow}64\ensuremath{\rightarrow}256 / 128 \\
+    参考抗弯刚度 \(EI_{\mathrm{ref}}\) / 截断上限 \(z_{\max}\) & \(5.907\times10^{-6}\ {\rm N\,m^2}\) / 5（截断区间 \([-5,5]\)） \\
+    RoPE 基数 \(b_{\mathrm{rope}}\) / 方向掩码容差 \(\delta_x\) & 10,000 / \(10^{-6}\)（无量纲格点坐标） \\
+    优化器 / 基础学习率 \(\eta_0\) / 权重衰减 \(\lambda_w\) & AdamW / \(3\times10^{-4}\) / \(10^{-4}\) \\
+    批大小 \(B\) / 最大轮数 \(E_{\max}\) / 提前停止耐心 \(E_{\mathrm{pat}}\) & 32 / 500 / 100 轮 \\
+    学习率预热步数 \(T_{\mathrm{warm}}\) / 梯度裁剪上限 \(g_{\max}\) & \(\min(1000,\operatorname{round}(0.1T))\)（后接余弦退火） / 1 \\
+    损失分母下限 \(\varepsilon_{\mathrm{tr}}\) & \(\max(10^{-8}\text{~N}, Q_{0.05})\)（\(Q_{0.05}\) 为本折训练集正阻力第 5 百分位数） \\
+    交叉验证折数 \(K\) / 验证集比例 / 基础种子 \(s_0\) & 5 / 20\% / 20261113（第 \(k\) 折种子为 \(s_0+k\)，\(k=0,\ldots,4\)） \\
+    数据增强 / 条件调制 & 训练集顺流向镜像增强；对归一化特征、值向量及相对几何向量施加 FiLM 调制 \\
+    传统回归基线（岭回归 / SVR / 随机森林 / MLP） & 岭回归正则系数 1；SVR（RBF 核，\(C=10\)，\(\epsilon=0.1\)，核宽按方差缩放）；随机森林 200 棵树（叶节点最少 2 样本）；MLP（64--32，ReLU，Adam，最多 300 轮） \\
+    \bottomrule
+  \end{tabularx}
+
+  % 两表之间的间距由文件开头的集中参数控制。
+  \par\vspace{\ParameterTableGap}
+
+% 第二张表：设备、试样与数据处理参数；包含正文引用的全部符号与具体取值。
+  \caption{设备、试样与数据处理参数}
+  \label{tab:equipment}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{\TableColumnPadding}
+  \renewcommand{\arraystretch}{\TableRowStretch}
+  \begin{tabularx}{\TableWidth}{@{}>{\hsize=0.72\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=1.33\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=0.95\hsize\linewidth=\hsize\raggedright\arraybackslash}X@{}}
+    \toprule
+    项目 & 符号与取值 & 待补充信息 \\
+    \midrule
+    刚性支撑杆 & 直径 \(d=0.015\)~m，浸没长度 \(H=0.17\)~m，名义总高度 0.23~m & 核实总高度并补充尺寸公差（\texttt{xxx}） \\
+    单片叶片 & 长 \(L_b=0.050\)~m、宽 \(b=0.025\)~m、厚 \(t_b=0.002\)~m & 分材料给出实测尺寸及其公差 \\
+    叶片排列 & 共 3 列，周向间隔 \(120^\circ\)，每列 \(n_b=3\) 片，全株共 9 片 & 试样照片与安装尺寸 \\
+    叶片抗弯刚度 \(EI\) & \(8.000\times10^{-7}\)、\(5.907\times10^{-6}\) 和 \(2.080\times10^{-5}\)~N\ensuremath{\cdot}m\textsuperscript{2} & 测量方法、重复次数与测量误差（\texttt{xxx}） \\
+    水体与单株物理参数 & 试验水温约 \(20^\circ{\rm C}\)，密度 \(\rho=1000\ {\rm kg/m^3}\)，运动黏度 \(\nu=10^{-6}\ {\rm m^2/s}\)（\(20^\circ{\rm C}\) 水对应 \(1.004\times10^{-6}\ {\rm m^2/s}\)），阻力系数 \(C_b=2.0\)、\(C_c=1.2\) & -- \\
+    拖曳水槽与运动平台 & 西湖大学拖曳水槽（\(4.1\ {\rm m}\times2.8\ {\rm m}\times1.5\ {\rm m}\)），配备纵横向拖车与伺服偏航转台 & 工作水深及距边界净距（\texttt{xxx}） \\
+    安装板与布局矩阵 & 7 行六边形网格（各行 4/5/6/7/6/5/4 孔，共 \(N_{\mathrm{slot}}=37\) 位），中心距 \(l_g=0.075\)~m；17 种布局涵盖 4、5、6、8、10、12、18、20 和 22 株（对应布局数依次为 3、2、2、3、2、2、1、1 和 1） & 试件连接方式（\texttt{xxx}） \\
+    拖曳工况与时序 & 6 个方位角（\(0^\circ,60^\circ,\ldots,300^\circ\)），3 档速度 \(U\in\{0.2,0.3,0.4\}\)~m/s；传感器先采 1~s，拖曳 6~s（加速 0--1~s、匀速 1--5~s、减速 5--6~s；稳态分析时窗取启动后 \([2.0,4.5)\)~s，即原始记录 \([3.0,5.5)\)~s） & 工况顺序与两轮间隔（\texttt{xxx}） \\
+    测力与信号处理 & DMI 六分量应变式测力传感器（量程 50~N，精度 0.5\% F.S.），采样率 \(f_{\mathrm{samp}}=1,000\)~Hz（完整记录约 12,200 点，短记录阈值 11,000 点；稳态时窗 \(N_s=2,500\) 点/通道）；5 阶 Butterworth 低通滤波 \(f_{\mathrm{cut}}=2\)~Hz；截尾比例 \(\alpha_{\mathrm{trim}}=10\%\)；配对筛选阈值 \(r_{\max}=15\%\) & 标定详情与试前调零方式（\texttt{xxx}） \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+% 在进入 Results 前排完方法部分的浮动图表，避免参数汇总漂移到结果部分。
+\FloatBarrier
+
+% 结果部分保留三项比较的设计，表中指标待本批次评估后填写。
+
+\section{结果与讨论}
+\label{sec:3}\label{sec:results-discussion}
+
+下文基于 287 个有效工况的配对实测阻力均值，依次阐述三组对照评估方案。对于数据驱动模型，并行采用随机工况划分与按株数留组划分，分别检验模型对同布局新工况的内插能力及对未见规模与布局的外推能力。
+
+% 文献对照区分茎秆与整株参考力，以及有符号误差的意义。
+\subsection{与已发表阻力模型的比较}
+\label{sec:3-1}\label{sec:literature-comparison}
+
+本节将~\citet{sonnenwald2019estimating}、\citet{etminan2017model} 和~\citet{liu2024drag} 的 3 种刚性圆柱阵列公式、单株孤立阻力求和法以及系数修正型 Transformer 置于同一基准下对比。3 种圆柱公式仅计入浸水茎秆受力，单株求和法进一步计入叶片重构与同株叶列遮蔽~\citep{zhu2026drag}，而系数修正型 Transformer 则综合刻画单株重构与株间水动力交互。对比采用有符号相对误差 \(100(\widehat F-F)/F\) 量化各方法的高估或低估程度（其中 Transformer 取随机工况划分下的留出折预测）。
+
+% 学习方法比较共用两种划分和五项误差指标。
+\subsection{与传统机器学习方法的比较}
+\label{sec:3-2}\label{sec:ml-comparison}
+
+表~\ref{tab:ml-benchmark} 列出了 4 种传统回归模型（基于 \(N_{\mathrm{slot}}\) 位定长编码）与两种 Transformer 架构的对照评估框架。所有学习模型均采用一致的输入条件、折次划分、训练集镜像增强与实测阻力标签，以公平衡量空间自注意力机制及单株物理参考阻力带来的性能增益。
+
+\begin{table*}[!t]
+\caption{287 个工况的群体阻力预测比较方案（指标栏待模型评估后填写；MAE 与 RMSE 单位为 N，MAPE 与 sMAPE 单位为 \%，箭头表示指标优选方向）。}
+\label{tab:ml-benchmark}
+\centering\footnotesize
+\setlength{\tabcolsep}{\TableColumnPadding}
+\renewcommand{\arraystretch}{\TableRowStretch}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
+\toprule
+ & \multicolumn{5}{c}{随机工况划分} & \multicolumn{5}{c}{按株数留组} \\
+\cmidrule(lr){2-6}\cmidrule(l){7-11}
+方法 & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ \\
+\midrule
+岭回归 &  &  &  &  &  &  &  &  &  &  \\
+SVR &  &  &  &  &  &  &  &  &  &  \\
+MLP &  &  &  &  &  &  &  &  &  &  \\
+随机森林 &  &  &  &  &  &  &  &  &  &  \\
+\midrule
+Transformer（直接预测） &  &  &  &  &  &  &  &  &  &  \\
+Transformer（修正系数） &  &  &  &  &  &  &  &  &  &  \\
+\bottomrule
+\end{tabular*}
+
+\par\vspace{\ParameterTableGap}
+\caption{287 个工况的阻力输出方式与空间编码消融方案（短横线表示单株求和法不含注意力机制；指标栏待评估后填写，单位与箭头含义同表~\ref{tab:ml-benchmark}）。}
+\label{tab:result-ablation}
+\centering\footnotesize
+\setlength{\tabcolsep}{\TableColumnPadding}
+\renewcommand{\arraystretch}{\TableRowStretch}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccrrrrrrrrrr@{}}
+\toprule
+ &  &  & \multicolumn{5}{c}{随机工况划分} & \multicolumn{5}{c}{按株数留组} \\
+\cmidrule(lr){4-8}\cmidrule(l){9-13}
+输出方式 & RoPE & 相对值 & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ \\
+\midrule
+单株求和 & -- & -- &  &  &  &  &  &  &  &  &  &  \\
+直接预测力 & 开启 & 开启 &  &  &  &  &  &  &  &  &  &  \\
+\midrule
+修正系数 & 关闭 & 关闭 &  &  &  &  &  &  &  &  &  &  \\
+修正系数 & 开启 & 关闭 &  &  &  &  &  &  &  &  &  &  \\
+修正系数 & 关闭 & 开启 &  &  &  &  &  &  &  &  &  &  \\
+修正系数 & 开启 & 开启 &  &  &  &  &  &  &  &  &  &  \\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+% 消融：先分离物理参考与学习修正，再比较注意力权重与值向量中的两种位置编码。
+\subsection{阻力输出方式与空间编码的消融实验}
+\label{sec:3-3}\label{sec:ablation-studies}
+
+表~\ref{tab:result-ablation} 聚焦两项核心架构设计的消融对照：其一为阻力输出范式，对比将修正系数恒定为 1 的单株求和法、脱离物理参考的直接力预测 Transformer 以及物理引导的系数修正模型；其二为空间相对几何编码，在系数修正模型内交叉启停 RoPE 与相对几何值分支，形成 4 种组合（均保留方向掩码与全局条件调制），从而独立检验空间相对位置分别作用于注意力权重与消息内容时的各自贡献。
+
+
+
+% 在结论之前排完结果图表，图表标签不依赖手写编号。
+\FloatBarrier
+
+\section{结论}
+\label{sec:4}
+\label{sec:conclusions}
+
+本文面向刚柔组合式仿生水生植物群体阻力预测问题，构建了融合单株物理力学模型与空间 Transformer 的两阶段预测框架，并完成了覆盖 17 种布局、6 个方位角及 3 档拖曳速度的系统拖曳试验。经 612 次拖曳筛选，基于匀速段中部 2.5~s 稳态时窗，最终获得 287 个记录完整且配对相对差异不超过 15\% 的高质量工况，实测群体阻力介于 0.490--6.200~N 之间。
+
+后续将依托该 287 组有效工况，在随机工况划分与按株数留组划分下系统评估所提框架相对于刚性圆柱解析公式与传统机器学习模型的预测精度，并量化单株物理先验与空间几何编码各自的贡献。
+
+% ==================== 参考文献：作者年份引用与按作者排序 ====================
+% plainnat.bst 与 natbib 配套，生成作者年份信息，并按作者姓氏及年份排序。
+% references 对应同目录 references.bib；本工程按用户要求采用作者年份引用。
+% 在本目录用 latexmk -xelatex paper_zh.tex 生成中文版，BibTeX 将自动参与编译。
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

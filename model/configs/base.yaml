@@ -3,11 +3,11 @@
 mode: cv
 
 # 可复现随机种子：控制分组划分、模型初始化和 DataLoader 洗牌。
-seed: 20261111
+seed: 20261123
 
 data:
   # Experiment 汇总脚本生成、包含逐株 x/y/angle/stiffness 的 schema3 JSONL。
-  dataset_path: C:\Users\Mayn\Desktop\myfiles\Transformer project\transformer-for-muti-vegetation\dataset.jsonl
+  dataset_path: dataset.jsonl
   # 叶片/圆柱几何、EI单位与求解参数；按逐株转盘角、EI和真实流速计算默认力。
   physics_config_path: model/configs/physical.yaml
   # 当前把小量负阻力视为待验证的测量偏差并在训练时归零；噪声解释仍需传感器不确定度验证，原值继续写入预测表。
@@ -17,15 +17,17 @@ model:
   # true：预测 c 系数，再乘传统单株力；false：直接预测各株力（N）并求和。
   # false 时训练、镜像增强和评估均跳过传统力求解器，也不读取 physics_config_path。
   predict_coefficient: true
+  # 开启时，各株的传统单株阻力乘以同一个由流速和旋转角度预测的系数。
+  shared_coefficient: false
   global_input_dim: 3  # 全局输入：标准化流速、sin(共同转盘角)、cos(共同转盘角)。
   global_hidden_dim: 64  # 全局 MLP 的中间维度，输出仍为 d_model。
   plant_encoder_hidden_dim: 128  # 逐株角度/EI 编码 MLP 的中间维度。
   stiffness_reference_nm2: 5.907e-6  # log(EI/EI_ref) 的 EI_ref，单位 N·m²。
   d_model: 256
-  n_heads: 8
+  n_heads: 4
   n_layers: 4
   ffn_dim: 1024
-  dropout: 0.05
+  dropout: 0.0908694162020249
   # 下列开关用于后续消融实验（ablation，即逐项关闭模块比较贡献）。
   use_rope: true
   use_relative_value: true
@@ -50,12 +52,12 @@ training:
   relative_loss_floor_strategy: train_positive_quantile
   # 取训练集正标签的 5% 分位数；零标签继续参与 loss，并使用该下限作分母。
   relative_loss_floor_quantile: 0.05
-  batch_size: 32
+  batch_size: 16
   # true：每条训练样本额外生成 y→-y、angle→(-angle)%360 的镜像；false：不增强。
   # 仅影响训练，validation/test 始终使用原始样本。
   mirror_augmentation: true
-  learning_rate: 0.0003
-  weight_decay: 0.0001
+  learning_rate: 0.00018027651301268165
+  weight_decay: 0.0007590352124366723
   max_epochs: 500
   early_stopping_patience: 100
   gradient_clip: 1.0
@@ -88,8 +90,24 @@ predefined_split:
   test_dataset_path: null
 
 baselines:
-  # run_ablation.py 自动为每种划分各运行 MLP、Ridge、SVR、Random Forest 一次。
-  # 四种模型直接预测总力（N），沿用同一数据划分及 training.mirror_augmentation。
+  # 每种划分默认运行四种学习模型和三种刚性圆柱公式；物理公式不拟合标签。
+  rigid_cylinders:
+    diameter_m: 0.015  # 来自 physical.yaml 的圆柱支撑直径。
+    submerged_height_m: 0.17  # 实测柱体浸水长度17cm；用于迎流面积，忽略柱顶三维绕流。
+    water_density_kg_m3: 1000.0  # 沿用现有水密度。
+    grid_spacing_m: 0.075  # 实测相邻六边形网格中心距7.5cm，2026-11-17更新。
+    grid_spacing_status: measured  # 用户已测量确认，不再使用占位值。
+    kinematic_viscosity_m2_s: 0.000001  # 暂定水运动黏度，待水温确定后修正。
+    viscosity_status: assumed
+    patch_area_m2: null  # 默认采用中心凸包向外扩张半格距的面积。
+    liu_streamwise_spacing_m: null  # 两项同时null：沿流包围盒等效行列近似。
+    liu_lateral_spacing_m: null  # 可同时填写文献意义下的纵横中心距。
+  sonnenwald_2019:
+    standardize_target: false
+  etminan_2017:
+    standardize_target: false
+  liu_wang_2024:
+    standardize_target: false
   write_plots: true  # 为每折预测及批次比较保存图片；false 仍保存 CSV/JSON 指标。
   clip_prediction_min: 0.0  # 总力预测的下限，单位 N；在目标反标准化之后应用。
   mlp:
@@ -124,6 +142,7 @@ baselines:
     standardize_target: false
 
 output:
-  artifact_dir: model/artifacts
+  # 新批次单模型单独输出，保留此前的训练记录。
+  artifact_dir: model/artifacts/towing_291/transformer
   # independent：每张图独立取范围；shared：两图共用范围。图内 x、y 始终等比例。
   drag_parity_axis_mode: independent

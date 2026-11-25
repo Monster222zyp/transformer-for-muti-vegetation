@@ -1,7 +1,7 @@
 # 本文件只负责调参空间；不会修改 base.yaml 或主模型默认参数。
 # categorical 从 choices 中选择；float/int 从 low 到 high 抽样。
 # log: true 按数量级抽样，适合跨度较大的 learning_rate 和 weight_decay。
-# 如修改空间，请换一个 --output-dir；原搜索记录始终可以保留。
+# 扩大已有参数范围可沿用原输出目录；脚本会继承历史试验。
 
 # Transformer 特征宽度；与下面两种 n_heads 的组合均满足当前 2D RoPE 约束。
 model.d_model:
@@ -27,20 +27,20 @@ ffn_multiplier:
 model.dropout:
   type: float
   low: 0.0
-  high: 0.25
+  high: 0.75
 
 # 每次优化器更新权重的步幅，包含 base.yaml 的 0.0003。
 training.learning_rate:
   type: float
   low: 0.00003
-  high: 0.001
+  high: 0.003
   log: true
 
 # 抑制过大权重的强度，包含 base.yaml 的 0.0001。
 training.weight_decay:
   type: float
   low: 0.000001
-  high: 0.01
+  high: 0.03
   log: true
 
 # 每个训练 batch 的样本数；大 batch 未必更优，由实际 MAPE_D 决定。

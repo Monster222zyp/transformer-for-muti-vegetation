@@ -39,12 +39,15 @@ DEFAULT_REPEATABILITY_THRESHOLD = None  # None 表示读取 YAML 中的百分数
 DEFAULT_SPEED_CV_PERCENT = 1.0  # 差分速度的变异系数上限，仅作运动诊断。
 DEFAULT_SPEED_MAX_DEVIATION_PERCENT = 5.0  # 单步速度相对均速偏差上限，仅作诊断。
 DEFAULT_OVERWRITE = False
-DEFAULT_SHORT_SENSOR_POLICY = "error"  # 默认中止；drop-pair 显式排除窗口不足的整对。
+DEFAULT_SHORT_SENSOR_POLICY = "error"  # 默认中止；drop-pair 显式排除窗口不足或整文件过短的整对。
+DEFAULT_MIN_SENSOR_ROWS = 0  # 0 表示只要求覆盖目标时间窗口；正整数时同时剔除总行数低于该阈值的短记录。
 DEFAULT_INCOMPLETE_ERROR_PERCENT = 10000.0  # 用户要求短记录给很高误差；此值是标记，不是实测值。
 MAX_MEASURED_SYMMETRIC_DIFFERENCE_PERCENT = 200.0  # 真实对称差率的数学上限。
 
 # 固定的本批次实验矩阵、单位换算和输出名称，也集中声明以便核对。
-ANGLE_STEP_DEGREES = 15
+ANGLE_STEP_DEGREES = 15  # 默认处理原始采集的全部 24 个方向，兼容既有命令。
+SIX_DIRECTION_STEP_DEGREES = 60  # 六方向模式从 0° 开始，每隔 60° 取一个实测方向。
+ANGLE_STEP_CHOICES = (ANGLE_STEP_DEGREES, SIX_DIRECTION_STEP_DEGREES)
 ANGLE_CYCLE_DEGREES = 360
 SENSOR_IDS = (2, 3, 4)
 ROUND_IDS = (1, 2)
@@ -96,21 +99,31 @@ def time_window_indices(count: int, fs: float, start: float, end: float) -> tupl
     return first, stop
 
 
-def discover_sources(input_root: Path, model_ids: Sequence[int]) -> dict[tuple[int, int, int, int], dict[str, Path]]:
+def discover_sources(
+    input_root: Path, model_ids: Sequence[int], angle_step_degrees: int = ANGLE_STEP_DEGREES,
+) -> dict[tuple[int, int, int, int], dict[str, Path]]:
     """检查原始文件完整性，返回 (model, angle, sensor, round) 对应的文件对。
 
     input_root 是含 modelN 的父目录；model_ids 来自构型表，不依赖旧批次的
-    model1～14 单轮限制。每个条件必须同时有 sensor 和 gather，两轮必须齐全。
+    model1～14 单轮限制。angle_step_degrees 指相邻入选方向的夹角，单位为度。
+    对每个入选方向，所有模型、流速和两轮实验都必须有 sensor 和 gather 文件。
     """
     if not input_root.is_dir():
         raise FileNotFoundError(f"原始目录不存在：{input_root}")
+    if angle_step_degrees not in ANGLE_STEP_CHOICES:
+        raise ValueError(f"角度步长须取 {ANGLE_STEP_CHOICES} 中的值。")
+    selected_angles = range(0, ANGLE_CYCLE_DEGREES, angle_step_degrees)
     found: dict[tuple[int, int, int, int], dict[str, Path]] = {}
     for path in input_root.rglob("*.csv"):
         model_match = MODEL_PATTERN.fullmatch(path.parent.name)
         file_match = FILE_PATTERN.fullmatch(path.name)
         if path.parent.parent != input_root or model_match is None or file_match is None:
             raise ValueError(f"原始 CSV 目录或命名不符合本批次约定：{path}")
-        key = (int(model_match["model"]), int(file_match["angle"]), int(file_match["sensor"]), int(file_match["round"]))
+        angle = int(file_match["angle"])
+        # 六方向模式可以直接读取原始 24 方向目录；其他方向无需成对，也不会进入计算。
+        if angle_step_degrees != ANGLE_STEP_DEGREES and angle not in selected_angles:
+            continue
+        key = (int(model_match["model"]), angle, int(file_match["sensor"]), int(file_match["round"]))
         kind = file_match["kind"]
         if kind in found.setdefault(key, {}):
             raise ValueError(f"同一工况重复出现 {kind} 文件：{key}")
@@ -120,7 +133,7 @@ def discover_sources(input_root: Path, model_ids: Sequence[int]) -> dict[tuple[i
     expected = {
         (model, angle, sensor, round_id)
         for model in model_ids
-        for angle in range(0, ANGLE_CYCLE_DEGREES, ANGLE_STEP_DEGREES)
+        for angle in selected_angles
         for sensor in SENSOR_IDS
         for round_id in ROUND_IDS
     }
@@ -205,6 +218,8 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
         raise ValueError("重复性阈值须非负有限；每端截尾比例须满足 0<=fraction<0.5。")
     if not np.isfinite(arguments.incomplete_error_percent) or arguments.incomplete_error_percent <= max(threshold, MAX_MEASURED_SYMMETRIC_DIFFERENCE_PERCENT):
         raise ValueError("短记录误差标记必须是有限数，且高于重复性阈值和真实对称差率上限 200%。")
+    if arguments.min_sensor_rows < 0:
+        raise ValueError("min_sensor_rows 必须是非负整数。")
     time_window_indices(int(np.ceil(arguments.end_seconds * arguments.sensor_fs)), arguments.sensor_fs, arguments.start_seconds, arguments.end_seconds)
     if output_dir.is_relative_to(input_root) or audit_dir.is_relative_to(input_root):
         raise ValueError("处理结果不得写进原始数据目录。")
@@ -215,7 +230,10 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
     for target in outputs:
         if target.exists() and not arguments.overwrite:
             raise FileExistsError(f"输出已存在；确认要替换后使用 --overwrite：{target}")
-    sources = discover_sources(input_root, model_ids)
+    sources = discover_sources(input_root, model_ids, arguments.angle_step_degrees)
+    # 用所选角度计算本批次每个模型的轮数，供进度显示和处理摘要共同使用。
+    selected_angles = range(0, ANGLE_CYCLE_DEGREES, arguments.angle_step_degrees)
+    rounds_per_model = len(selected_angles) * len(SENSOR_IDS) * len(ROUND_IDS)
 
     # 未使用的带通参数沿用原脚本，仅为构造同一 FilterConfig；六列均用低通。
     filter_config = filtering.FilterConfig(
@@ -228,6 +246,7 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
     )
     filtering.validate_filter_config(filter_config)
     grouped: dict[tuple[int, int, int], dict[int, np.ndarray | None]] = {}
+    grouped_short_kinds: dict[tuple[int, int, int], dict[int, str]] = {}
     audit_rows: list[dict[str, object]] = []
     for key, paths in sources.items():
         model, angle, sensor, round_id = key
@@ -235,6 +254,7 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
         values = summary.read_numeric_sensor_csv(paths["sensor"])
         # 短记录只能显式排除整对，不能改时间窗、补零或拿另一轮充作双轮平均。
         short_reason = ""
+        short_kind = ""
         try:
             first, stop = time_window_indices(len(values), arguments.sensor_fs, arguments.start_seconds, arguments.end_seconds)
         except ValueError as error:
@@ -242,6 +262,14 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
                 raise ValueError(f"{paths['sensor']}：{error}") from error
             first = stop = None
             short_reason = str(error)
+            short_kind = "incomplete_sensor_window"
+        if not short_reason and arguments.min_sensor_rows > 0 and len(values) < arguments.min_sensor_rows:
+            reason_text = f"原始 sensor 总行数 {len(values)} 低于最小完整记录阈值 {arguments.min_sensor_rows}"
+            if arguments.short_sensor_policy == "error":
+                raise ValueError(f"{paths['sensor']}：{reason_text}。")
+            first = stop = None
+            short_reason = reason_text
+            short_kind = "short_raw_sensor_record"
         means = None
         if not short_reason:
             # 与旧流程顺序一致：先截取，再按列低通，再各端截尾，最后旋转 FX/FY。
@@ -252,6 +280,8 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
             if not np.isfinite(means).all():
                 raise ValueError(f"滤波、截尾或旋转后出现非有限测量值：{paths['sensor']}")
         grouped.setdefault((model, angle, sensor), {})[round_id] = means
+        if short_kind:
+            grouped_short_kinds.setdefault((model, angle, sensor), {})[round_id] = short_kind
         motion = inspect_gather(paths["gather"], arguments.gather_fs, arguments.start_seconds,
                                 arguments.end_seconds, speed, arguments.speed_cv_limit, arguments.speed_deviation_limit)
 
@@ -268,8 +298,8 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
             **{column: float(means[index]) if means is not None else None
                for index, column in enumerate(summary.MEASUREMENT_COLUMNS)}, **motion,
         })
-        if angle == ANGLE_CYCLE_DEGREES - ANGLE_STEP_DEGREES and sensor == SENSOR_IDS[-1] and round_id == ROUND_IDS[-1]:
-            print(f"已处理 model{model}：144 份 sensor 和 144 份 gather", flush=True)
+        if angle == selected_angles[-1] and sensor == SENSOR_IDS[-1] and round_id == ROUND_IDS[-1]:
+            print(f"已处理 model{model}：{rounds_per_model} 份 sensor 和 {rounds_per_model} 份 gather", flush=True)
 
     rows: list[dict[str, object]] = []
     repeatability_rows: list[dict[str, object]] = []
@@ -282,9 +312,20 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
             difference = average_force = None
             ratio = arguments.incomplete_error_percent
             retained = False
-            status = "incomplete_sensor_window"
-            reason = "；".join(f"round{round_id} sensor 不足以覆盖指定时间窗口" for round_id in ROUND_IDS if rounds[round_id] is None)
-            reason += f"；{ratio:g}% 为无效记录标记，非实测差率"
+            pair_short_kinds = grouped_short_kinds.get((model, angle, sensor), {})
+            if "incomplete_sensor_window" in pair_short_kinds.values():
+                status = "incomplete_sensor_window"
+            else:
+                status = "short_raw_sensor_record"
+            reason_parts = []
+            for round_id in ROUND_IDS:
+                if rounds[round_id] is None:
+                    kind_label = pair_short_kinds.get(round_id, "incomplete_sensor_window")
+                    if kind_label == "short_raw_sensor_record":
+                        reason_parts.append(f"round{round_id} sensor 原始总行数低于 {arguments.min_sensor_rows}")
+                    else:
+                        reason_parts.append(f"round{round_id} sensor 不足以覆盖指定时间窗口")
+            reason = "；".join(reason_parts) + f"；{ratio:g}% 为无效记录标记，非实测差率"
         else:
             difference, average_force, ratio = summary.calculate_repeatability(float(rounds[1][FX_COLUMN]), float(rounds[2][FX_COLUMN]))
             retained = ratio <= threshold
@@ -319,6 +360,7 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
     write_audit_csv(audit_rows, outputs[2])
     manifest = {
         "input_root": str(input_root), "output_dir": str(output_dir),
+        "selected_angles_deg": list(selected_angles),
         "parameters": {name: str(value) if isinstance(value, Path) else value for name, value in vars(arguments).items()},
         "time_alignment": "sensor 与 gather 第 0 行均为 t=0，已由用户确认；截取采用左闭右开区间",
         "stiffness_by_code_N_m2": mapping, "repeatability_threshold_percent": threshold,
@@ -326,7 +368,10 @@ def process_batch(arguments: argparse.Namespace) -> dict[str, object]:
         "gather_displacement_to_meters": GATHER_DISPLACEMENT_TO_METERS,
         "source_file_count": len(sources) * 2, "repeatability_pair_count": len(repeatability_rows),
         "retained_pair_count": len(rows), "rejected_pair_count": len(repeatability_rows) - len(rows),
-        "noncomparable_pair_count": sum(row["comparison_status"] == "incomplete_sensor_window" for row in repeatability_rows),
+        "noncomparable_pair_count": sum(row["comparison_status"] in ("incomplete_sensor_window", "short_raw_sensor_record") for row in repeatability_rows),
+        "incomplete_window_pair_count": sum(row["comparison_status"] == "incomplete_sensor_window" for row in repeatability_rows),
+        "short_raw_record_pair_count": sum(row["comparison_status"] == "short_raw_sensor_record" for row in repeatability_rows),
+        "min_sensor_rows": arguments.min_sensor_rows,
         "incomplete_error_percent_marker": arguments.incomplete_error_percent,
         "repeatability_rejected_pair_count": sum(row["comparison_status"] == "compared" and not row["retained"] for row in repeatability_rows),
         "short_sensor_files": [row["sensor_file"] for row in audit_rows if not row["sensor_window_available"]],
@@ -359,6 +404,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--audit-dir", type=Path, default=DEFAULT_AUDIT_DIR, help="逐轮审计 CSV 和参数摘要所在的工作记录目录")
     parser.add_argument("--layout-csv", type=Path, default=DEFAULT_LAYOUT_CSV, help="每个 model 一行、37 列的初始材料排布")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="EI 材料映射与重复性阈值 YAML")
+    parser.add_argument("--angle-step-degrees", type=int, choices=ANGLE_STEP_CHOICES, default=ANGLE_STEP_DEGREES,
+                        help="从 0° 起选择实测方向，15 表示全部 24 个方向，60 表示六个方向")
     parser.add_argument("--sensor-fs", type=float, default=DEFAULT_SENSOR_FS, help="sensor 采样率，Hz")
     parser.add_argument("--gather-fs", type=float, default=DEFAULT_GATHER_FS, help="gather 采样率，Hz")
     parser.add_argument("--start-seconds", type=float, default=DEFAULT_START_SECONDS, help="包含的起始时刻，s")
@@ -371,7 +418,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--speed-deviation-limit", type=float, default=DEFAULT_SPEED_MAX_DEVIATION_PERCENT, help="仅诊断：单步速度最大偏差上限，百分数")
     parser.add_argument("--overwrite", action="store_true", default=DEFAULT_OVERWRITE, help="允许覆盖指定输出目录中本脚本的四个产物")
     parser.add_argument("--short-sensor-policy", choices=("error", "drop-pair"), default=DEFAULT_SHORT_SENSOR_POLICY,
-                        help="sensor 不足窗口时中止，或显式排除整对并在 CSV 中记录原因")
+                        help="sensor 不足窗口或低于最小行数阈值时中止，或显式排除整对并在 CSV 中记录原因")
+    parser.add_argument("--min-sensor-rows", type=int, default=DEFAULT_MIN_SENSOR_ROWS,
+                        help="可选的原始 sensor 最小总行数阈值；0 表示仅检查时间窗口是否完整")
     parser.add_argument("--incomplete-error-percent", type=float, default=DEFAULT_INCOMPLETE_ERROR_PERCENT,
                         help="用户指定的短记录高误差标记，百分数；不是实测差率")
     return parser

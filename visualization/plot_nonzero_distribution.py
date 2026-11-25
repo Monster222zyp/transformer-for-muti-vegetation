@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 
 # 输入、输出路径直接写在这里；需要更换文件时修改这两个变量即可。
 INPUT_CSV = Path(
-    r"C:\Users\Mayn\Desktop\myfiles\Transformer project\transformer-for-muti-vegetation\Experiment\input.csv"
+    r"D:\myfiles\Transformer project\transformer-for-muti-vegetation\Experiment\input.csv"
 )
 OUTPUT_IMAGE = Path(__file__).with_name("nonzero_distribution.png")
 

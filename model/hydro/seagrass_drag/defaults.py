@@ -20,7 +20,8 @@ DEFAULT_ENABLE_SHIELDING = True
 DEFAULT_COVERED_HEIGHT = 0.2
 DEFAULT_SPACING = 0.0275
 
-# 命令行示例的几何、材料和流速默认值；所有长度均用 m，材料模量用 Pa。
+# 原MATLAB演示的几何、材料和流速参数；所有长度均用m，材料模量用Pa。
+# 此段保留历史参考工况，不参与项目实验的默认求解；实测浸水长度由physical.yaml配置。
 EXAMPLE_DIAMETER = 0.025
 EXAMPLE_CYLINDER_HEIGHT = 0.23
 EXAMPLE_YOUNG_MODULUS = 1.25e7

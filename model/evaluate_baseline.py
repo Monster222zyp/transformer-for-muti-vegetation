@@ -47,7 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     write_json(output_dir / "evaluation_context.json", {
         "estimator": bundle["estimator"], "evaluation_scope": scope, "sample_count": len(rows),
         "checkpoint_path": str(args.checkpoint.resolve()), "dataset_path": str(dataset_path),
-        "dataset_sha256": digest, "predict_coefficient": False, "physical_config": None,
+        "dataset_sha256": digest, "predict_coefficient": False,
+        "physical_config": metadata.get("physical_config"),
     })
     print(f"{bundle['estimator']} 评估完成：scope={scope}，样本={len(rows)}，RMSE_D={metrics['RMSE_D']:.6g}")
     return 0

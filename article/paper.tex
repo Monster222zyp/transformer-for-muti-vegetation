@@ -1,0 +1,621 @@
+% journal 参数选择 IEEE 期刊双栏；字号、纸张、栏宽与页边距采用 IEEEtran 默认值。
+\documentclass[journal]{IEEEtran}
+% 图片宽度参数：跨栏图为正文总宽的96%，单栏图为栏宽的96%。
+\newcommand{\WideFigureWidth}{0.96\textwidth}
+\newcommand{\SingleFigureWidth}{0.96\columnwidth}
+% 表格参数：列两侧的间距为4pt，行高为默认值的1.15倍，表格总宽为正文总宽。
+\newcommand{\TableColumnPadding}{4pt}
+\newcommand{\TableRowStretch}{1.15}
+\newcommand{\TableWidth}{\textwidth}
+% 方法末尾两张参数表之间的垂直间距。
+\newcommand{\ParameterTableGap}{1.0\baselineskip}
+% 允许段落适度伸缩，改善双栏中较长的技术术语与行内数学式的换行。
+\newcommand{\ParagraphEmergencyStretch}{2em}
+% 摘要与关键词跨双栏后，与双栏正文之间保留一行的基线间距。
+\newcommand{\AbstractBottomGap}{1.0\baselineskip}
+
+% ==================== 宏包：逐项说明所提供的功能 ====================
+% T1 字体编码帮助英文连字、重音与 PDF 文本提取；UTF-8 用于源文件输入。
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+% amsmath 提供 equation、aligned 等数学环境；amssymb 提供额外数学符号。
+\usepackage{amsmath}
+\usepackage{amssymb}
+% graphicx 提供 includegraphics；图片搜索目录默认为当前目录与 figures 子目录。
+\usepackage{graphicx}
+% subfig 自动生成子图编号；保留 IEEEtran 原有的总图注格式。
+\usepackage[caption=false,font=footnotesize]{subfig}
+\graphicspath{{figures/}{./}}
+% booktabs 提供三线表；array 与 tabularx 提供自动换行、可分配宽度的 X 列。
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+% placeins 提供 FloatBarrier，用于在方法结束前排完相关浮动图表。
+\usepackage{placeins}
+% natbib 提供作者年份引用：citep 用于括号引用，citet 用于作者作为主语的引用。
+% authoryear 选择作者年份，round 选择圆括号，semicolon 用分号分隔多篇文献。
+\usepackage[authoryear,round,semicolon]{natbib}
+% microtype 改善字距与行末对齐。
+\usepackage{microtype}
+% textcomp 提供正文补充符号；url 与 hyperref 提供可点击的文献及网址。
+\usepackage{textcomp}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\setlength{\emergencystretch}{\ParagraphEmergencyStretch}
+% 参数1：图片的 label 名；参数2：原稿占位编号。图片启用且重编译后自动使用实际编号。
+\newcommand{\draftfigref}[2]{\ifcsname r@#1\endcsname\ref{#1}\else#2\fi}
+
+% ==================== 论文首页：标题、作者、摘要与关键词 ====================
+\title{Predicting Drag on Groups of Rigid\textendash{}Flexible Biomimetic Aquatic Plants Using a Single-Plant Drag Model and a Spatial Transformer}
+% TODO：将下方占位作者替换为实际作者；需要单位、邮箱时启用并填写 thanks。
+\author{Author names to be added%
+% \thanks{填写作者单位与通讯作者邮箱；正式稿中请使用英文。}%
+}
+\begin{document}
+% 使用 IEEEtran 的标题后接口，将摘要与关键词放到跨越双栏的标题区域。
+% minipage 的 textwidth 参数表示整页正文宽度，不是单个栏的宽度。
+\IEEEaftertitletext{%
+  \begin{minipage}{\textwidth}
+\begin{abstract}
+Drag on groups of rigid\textendash{}flexible aquatic plants depends on both the bending response of individual plants and their spatial arrangement. The sum of isolated-plant drag forces can therefore miss the effects of interactions between plants. We combine a published single-plant drag model with a Transformer that uses spatial relations. The model first computes a reference drag for each plant and then predicts a correction factor from plant positions, orientations, flexural rigidity, and flow speed. The corrected forces are summed to estimate total group drag. We measured group drag for 17 layouts at six orientations spaced by \(60^\circ\) and at towing speeds of 0.2, 0.3, and 0.4~m/s. Two tows per condition gave 612 force records. Screening for coverage of the four-second constant-speed interval and agreement within 15\% between paired runs retained 291 of 306 conditions. Measured group drag ranged from 0.514 to 6.469~N. These measurements form the basis for a planned comparison of physical drag models, conventional regressors, and spatial Transformers.
+\end{abstract}
+% 关键词与摘要一起放入跨栏区域。
+\begin{IEEEkeywords}
+Biomimetic aquatic plants, group drag, flexural rigidity, physics-guided learning, Transformer, spatial interactions
+\end{IEEEkeywords}
+  \end{minipage}
+  \vspace{\AbstractBottomGap}% 此间距的默认值在文件开头集中设置。
+}
+% 一次生成跨栏标题、作者、摘要和关键词；后续正文继续采用双栏。
+\maketitle
+
+
+% 原稿小节 1：使用 section 自动生成层级编号，避免手写编号重复。
+\section{Introduction}
+\label{sec:1}
+
+
+
+% 正文段落1：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+Aquatic vegetation exerts drag on the flow, altering flow velocity and turbulence within and around the vegetated area. It also changes the wake, the downstream region where the flow remains affected by the vegetation. These changes influence the transport and deposition of suspended sediment. In flume experiments on patches of emergent vegetation, Chen et al. found that low velocity and weak turbulence directly downstream favored net deposition, whereas stronger turbulence farther downstream limited deposition \citep{chen2012wake}. Hu et al. compared models of submerged vegetation with and without flexible leaves. Adding flexible leaves extended the deposition zone behind patches that spanned the channel, while the length of the deposition zone behind circular patches remained largely unchanged \citep{hu2018wake}. Thus, plant shape and arrangement affect both flow and sediment deposition. Predicting total drag for different arrangements can help compare how vegetation affects the flow and inform plant placement in riverbank and coastal restoration, as well as the representation of vegetation in larger-scale hydrodynamic models \citep{chen2012wake,hu2018wake,luhar2013scale}.
+
+% 总览图提前放在引言第一段之后，使 LaTeX 更早安排这张跨栏图片。
+% figure* 表示跨双栏；[t] 允许页顶放置；centering 用于居中。
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\WideFigureWidth]{asserts/mainfig.png}% 图片路径相对于 paper.tex；宽度使用文件开头的集中参数。
+  \caption{Overview of the physics-guided framework for predicting drag on groups of rigid--flexible biomimetic aquatic plants.}% 图题用英文，并置于图片下方。
+  \label{fig:overview}% 标签置于 caption 后，便于自动编号。
+\end{figure*}
+
+% 正文段落2：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+At the scale of an individual rigid\textendash{}flexible plant, the rigid support largely retains its initial shape under the conditions considered here. The flexible blades bend with the flow, changing their projected frontal area and their angle relative to the incoming flow. This process is known as reconfiguration \citep{zhu2026drag}. Using flume experiments and a mechanical model, Luhar and Nepf showed that blade posture depends on hydrodynamic loading, elastic restoring forces, and buoyancy. When hydrodynamic loading is relatively weak, the blades remain nearly upright and drag grows approximately with the square of flow speed. As bending becomes more pronounced, drag can depart from this relationship \citep{luhar2011reconfiguration}. Zhang and Nepf studied sheltering between leaves on the same plant in steady flow \citep{zhang2020reconfiguration} and, in a separate study, modeled stem and blade deformation and whole-plant forces under waves \citep{zhang2021wave}. For rigid\textendash{}flexible plants in steady flow, Zhu et al. calculated drag on the rigid stem and the deformed flexible blades separately and accounted for sheltering between blade columns on the same plant \citep{zhu2026drag}. These studies provide a physical basis for estimating drag on isolated plants.
+
+% 正文段落3：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+Within a group, neighboring plants also alter the flow experienced by each plant. A downstream plant may experience less drag when it lies in the low-velocity wake of an upstream plant. This is known as sheltering. Plants next to one another across the flow can restrict the space available for water to pass, which may increase flow speed between them and raise local drag. This is known as blockage. Experiments on rigid emergent arrays show that sheltering depends mainly on streamwise spacing, while blockage is closely related to lateral spacing \citep{liu2024drag}. In rigid\textendash{}flexible plant groups, changes in local flow speed caused by neighboring plants can affect blade bending. Bending, in turn, changes the geometry through which the water flows \citep{zhu2026drag,kim2024flow}. As a result, groups with the same number of plants, flexural rigidity, and inflow speed can experience different total drag depending on their arrangement. Their total drag can also differ from the sum of isolated-plant drag forces.
+
+% 正文段落4：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+Studies of group- or patch-scale drag often simplify the calculation using spatial averages or idealized arrays. Tanino and Nepf used a mean drag coefficient to characterize random arrays of rigid cylinders \citep{tanino2008drag}. Sonnenwald et al. proposed an empirical bulk drag coefficient based on cylinder diameter, solid volume fraction, and the Reynolds number defined using pore velocity \citep{sonnenwald2019estimating}. Etminan et al. used mass conservation to estimate the accelerated velocity through constricted sections of a cylinder array and related canopy drag to a single-cylinder drag law \citep{etminan2017model}. Liu and Wang combined a blockage factor controlled by lateral spacing with a sheltering factor controlled by streamwise spacing to define a unified reference velocity \citep{liu2024drag}. These models provide inexpensive physical or semi-empirical predictions of mean group resistance without fitting a neural network. Their reference velocities differ and must be used consistently when converting drag coefficients to forces. Their development for idealized rigid emergent arrays also limits direct application to finite, irregular groups with flexible blades. Luhar and Nepf linked blade reconfiguration to patch-scale drag using separate mean velocities within and above the vegetation \citep{luhar2013scale}. Kim et al. resolved interactions between flexible blades in a two-dimensional array with uniform spacing \citep{kim2024flow}. Such simulations describe local flow and blade deformation, but solving both under each condition increases the cost of comparing many configurations. Predicting total drag for rigid\textendash{}flexible plant groups therefore requires accounting for arrangement and reconfiguration while retaining the physical description of isolated-plant drag. We include the three rigid-cylinder formulas as simplified physical baselines to assess this distinction.
+
+% 正文段落5：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+Combining physical models with data-driven learning offers a way to estimate how group conditions modify drag. In computational fluid dynamics, Kochkov et al. incorporated machine learning into a numerical solver to improve the accuracy of coarse-grid simulations \citep{kochkov2021cfd}. In aquatic science, Read et al. used a process model and energy conservation to guide a deep learning model for lake water temperature at different depths \citep{read2019process}. Following this general approach, a mechanical model can provide a reference drag for each isolated plant, and measurements from group experiments can be used to learn corrections to these reference values. Because plant interactions depend on relative positions, the model needs to combine information across plants based on their spatial relations. The self-attention mechanism in a Transformer weights and combines information from different elements \citep{vaswani2017attention} and has been used to solve physical equations on complex geometries \citep{wu2024transolver}. Drawing on rotary position embedding (RoPE) and relative position representations \citep{su2024roformer,shaw2018relative}, we include relative positions in both the calculation of attention weights and the information passed between plants. This lets the model distinguish upstream from downstream positions and use lateral spacing and straight-line distance.
+
+% 正文段落6：保留原稿论述；cite、ref及行内公式由 LaTeX 排版。
+Fig.~\ref{fig:overview} summarizes our two-stage model for predicting group drag in steady flow. We first estimate the force on each isolated plant using the rigid--flexible model of \citet{zhu2026drag}, which accounts for stem drag, blade bending, and sheltering between blade columns. A spatial Transformer then uses plant properties, relative positions, and towing conditions to predict a correction coefficient for each plant. Scaling the isolated forces by these coefficients and summing gives the predicted group drag. We will use the 291 retained conditions to test how the choice of force model and the representation of plant positions affect predictions of group drag.
+
+
+
+
+% 原稿小节 2：使用 section 自动生成层级编号，避免手写编号重复。
+\section{Methodology}
+\label{sec:2}
+
+% 原稿小节 2.1：使用 subsection 自动生成层级编号，避免手写编号重复。
+\subsection{Model Architecture}
+\label{sec:2-1}
+
+% 模型架构仅分为两个小节。第一小节依据图中箭头，从输入编码讲到系数输出。
+\subsubsection{Prediction of Plant-Level Drag Correction Coefficients}
+\label{sec:2-1-1}
+
+Fig.~\ref{fig:plant-geometry} defines plant orientation and pairwise displacement. Fig.~\ref{fig:spatial-network} shows how the spatial Transformer predicts a dimensionless correction coefficient \(c_i\) for each of the \(N\) plants in a group. The coefficient scales the force \(F_i^{\mathrm{iso}}\) that plant \(i\) would experience in isolation at the same towing speed and orientation.
+
+% 跨双栏架构图放在系数预测小节的首次引用之后，图中的模块对应后续各段。
+\begin{figure*}[t]
+  \centering
+  % 左侧放置几何定义，右侧放置模型架构，两图在同一行排版。
+  \subfloat[\label{fig:plant-geometry}]{\includegraphics[width=0.23\textwidth]{asserts/fig2_geometry.pdf}}\hfill%
+  \subfloat[\label{fig:spatial-network}]{\includegraphics[width=0.755\textwidth]{asserts/model_architecture.png}}
+  \caption{Prediction of plant-level drag correction coefficients. (a) In plan view, \(\theta\) is measured clockwise from the downward-pointing blade at zero orientation. The displacement from plant \(i\) to plant \(j\) gives the signed streamwise offset \(\Delta x_{ij}\), lateral spacing \(|\Delta y_{ij}|\), and centre-to-centre distance \(\|\Delta\mathbf p_{ij}\|_2\). (b) The plant encoder supplies one feature vector per plant, and the global encoder supplies the towing conditions shared by the group. Four spatial Transformer blocks exchange information between plants before a shared output head produces one positive coefficient \(c_i\) per plant.}
+  \label{fig:architecture}
+\end{figure*}
+
+% 图左侧：每株的局部输入和整组共享的条件分别编码，坐标留给注意力模块使用。
+\emph{Input encoding.}
+Each plant has a centre \(\mathbf p_i=(x_i,y_i)\), an orientation \(\theta_i\), and a flexural rigidity \(EI_i\). Positions are expressed in units of the 0.075~m grid spacing. The plants share the towing speed \(U\) and plate orientation \(\theta\). Rotating the plate turns all plants together, so \(\theta_i=\theta\) in these experiments, while \(EI_i\) can vary within a group. Two multilayer perceptrons (MLPs) encode these inputs. The plant encoder \(f_p\) produces an initial feature vector \(\mathbf h_i^{(0)}\) for each plant using shared weights. The global encoder \(f_g\) produces one vector \(\mathbf g\) for the entire group. The encodings are
+\begin{equation}
+  \begin{aligned}
+    \mathbf h_i^{(0)}
+      &= f_p\!\left(\sin\theta_i,\cos\theta_i,\ln \tfrac{EI_i}{EI_{\rm ref}}\right),\\
+    \mathbf g &= f_g\!\left(\tfrac{U-\mu_{\rm tr}}{\sigma_{\rm tr}},
+                             \sin\theta,\cos\theta\right).
+  \end{aligned}
+  \label{eq:method-encoders}
+\end{equation}
+Here \(EI_{\rm ref}=5.907\times10^{-6}\ {\rm N\,m^2}\) is the middle material rigidity. Its dimensionless log ratio is zero, with softer and stiffer materials falling on either side. Sine and cosine keep the orientation continuous across \(0^\circ\). The speed mean \(\mu_{\rm tr}\) and standard deviation \(\sigma_{\rm tr}\) are calculated on the training subset of each fold. The encoders have hidden layers of 128 and 64 units, respectively, use a sigmoid-weighted linear unit (SiLU) activation, and each return 256 features.
+
+% 图中部入口：先归一化，再用全局条件逐通道调节特征；四层各有独立参数。
+\emph{Conditioning on towing speed and orientation.}
+The plant vectors pass through four spatial interaction blocks with independent parameters. At the entrance to each block, layer normalization rescales the features within each plant vector. Feature-wise linear modulation (FiLM) then lets the shared conditions \(\mathbf g\) adjust individual channels \citep{perez2018film}. For an input \(\mathbf z\), the modulation is
+\begin{equation}
+  \mathcal M_{\mathbf g}(\mathbf z)
+    =[\mathbf1+\boldsymbol\gamma(\mathbf g)]\odot\mathbf z
+      +\boldsymbol\beta(\mathbf g),
+  \label{eq:method-film}
+\end{equation}
+where \(\odot\) denotes elementwise multiplication. Separate projections of \(\mathbf g\) supply the gains and offsets for the normalized features and the two value pathways below. These projections start at zero, so each modulation initially passes its input through unchanged.
+
+% 图中部上支路：旋转查询和键，按允许的上游及同横截面邻株计算归一化注意力权重。
+\emph{Spatial attention weights.}
+Each block has eight attention heads. Within one head, the normalized and modulated features yield a query \(\mathbf q_i\) for the receiving plant and a key \(\mathbf k_j\) for each source plant, both of dimension \(d_k=32\) \citep{vaswani2017attention}. Two-dimensional rotary position embedding (RoPE) rotates the query and key using the respective plant coordinates \citep{su2024roformer}. The rotation \(R_i=R(x_i,y_i)\) uses the first 16 channels for \(x_i\) and the remaining 16 for \(y_i\). On either axis, channel pair \(r=0,\ldots,7\) rotates through \(p\,10000^{-2r/16}\) radians at coordinate \(p\). The resulting dot product depends on the separation between the two plants through \(R_i^\top R_j\).
+
+The directional mask restricts the sources available to plant \(i\). Larger \(x\) lies farther upstream, so the allowed set is \(\mathcal U_i=\{j:x_i-x_j\leq10^{-6}\}\) over occupied positions. A receiver can draw on upstream plants, plants at the same streamwise position, and itself. The small tolerance accommodates roundoff in the rotated coordinates. For the eligible sources the attention score \(e_{ij}\) and weight \(a_{ij}\) are
+\begin{equation}
+  \begin{aligned}
+    e_{ij}&=(R_i\mathbf q_i)^\top(R_j\mathbf k_j)/\sqrt{d_k},\\
+    a_{ij}&=\frac{\exp(e_{ij})}{\sum_{k\in\mathcal U_i}\exp(e_{ik})},
+            \qquad j\in\mathcal U_i .
+  \end{aligned}
+  \label{eq:method-attention}
+\end{equation}
+All other weights are zero. The allowed weights sum to one for each receiver and head.
+
+% 图中部下支路：普通值表征来源植株，相对值表征一对植株的位移；两者按同一权重汇总。
+\emph{Plant values and relative values.}
+A source contributes both its own projected feature vector \(\mathbf v_j\) and a vector \(\mathbf r_{ij}\) specific to its position relative to the receiver \citep{shaw2018relative}. To construct the latter, we set \(\Delta\mathbf p_{ij}=\mathbf p_j-\mathbf p_i\) and pass \((\Delta x_{ij},|\Delta y_{ij}|,\|\Delta\mathbf p_{ij}\|_2)\) through an MLP with two 64-unit hidden layers. The inputs describe signed streamwise displacement, lateral separation, and straight-line distance. The MLP produces 256 features split among the eight heads. With tildes denoting the separate FiLM transformations, the message received by one head at inference is
+\begin{equation}
+  \mathbf m_i=\sum_{j\in\mathcal U_i}a_{ij}
+       \bigl(\widetilde{\mathbf v}_j+\widetilde{\mathbf r}_{ij}\bigr).
+  \label{eq:method-message}
+\end{equation}
+We set \(\widetilde{\mathbf r}_{ii}=\mathbf0\) so the self-connection contributes only the plant's own value. The same source can therefore send different messages to two receiving plants, even when the two receivers assign it the same attention weight.
+
+% 图中部出口：拼接多个头，更新残差，再经前馈层处理，作为下一层输入。
+\emph{Residual and feed-forward updates.}
+The eight messages are concatenated, projected to 256 channels, and added to the incoming plant vector. A second layer normalization and FiLM transformation precede a feed-forward network applied separately to each plant. It expands to 1,024 channels, applies a Gaussian error linear unit (GELU), and projects back to 256. The second residual addition incorporates this update before the next block. Dropout with probability 0.05 is used during training. When groups of different sizes share a batch, padded positions are excluded from attention and their features are zeroed after each update.
+
+% 图右侧：每株共享预测头输出正系数，再与固定单株参考力组合得到可观测的总阻力。
+\emph{Coefficient head.}
+After the fourth block, a shared output head with a 128-unit hidden layer maps each plant vector to a scalar \(z_i\). Clipping and exponentiation give the positive coefficient, which enters the group prediction as
+\begin{equation}
+  \label{eq:drag-prediction}
+  \begin{aligned} c_i &= \exp[\operatorname{clip}(z_i,-5,5)], \\ \widehat F &= \sum_{i=1}^{N}c_iF_i^{\mathrm{iso}}. \end{aligned}
+\end{equation}
+The last linear layer is initialized to zero, giving \(c_i=1\) and recovering the isolated-force sum at the start of training. A coefficient below one reduces the plant's contribution, while a coefficient above one increases it. The sensor measures only the total group drag \(F\). Several allocations of the individual contributions can produce that total, so the coefficients are inferred from group measurements.
+
+% 第二小节：根据 Zhu 等的原文，仅概述单株模型的茎秆阻力、叶片重构与同株遮蔽。
+\subsubsection{Prediction of Isolated-Plant Drag}
+\label{sec:2-1-2}
+
+% 单株几何：说明“一列叶片”的含义、根部安装方位和模型输入输出。
+We use the steady-flow model of \citet{zhu2026drag} to calculate the reference force \(F_i^{\mathrm{iso}}\) on plant \(i\) exposed to an undisturbed current of speed \(U\). The plant consists of an upright, rigid cylindrical stem of diameter \(d\) and immersed height \(H\), with three columns of flexible rectangular blades spaced \(120^\circ\) apart around the stem. A column is a set of blades attached at different heights but pointing in the same direction when undeformed. Rotating the plant through \(\theta_i\) sets the three mounting directions relative to the current to \(\theta_i+60^\circ\), \(\theta_i+180^\circ\), and \(\theta_i+300^\circ\), modulo \(360^\circ\). Each column contains \(n_b\) blades of length \(L_b\), width \(b\), and flexural rigidity \(EI_i\). Table~\ref{tab:equipment} gives the plant dimensions specified for this calculation.
+
+% 叶片重构：定义梁的固定端、自由端和局部角度，解释载荷与弯曲如何相互决定。
+The stem retains its frontal area \(dH\) as the speed changes. For the blades, the model solves for the steady shape of one representative blade in each column. It treats the blade as an Euler--Bernoulli cantilever beam with its position and orientation fixed at the stem and its tip free to bend. Let \(s\) be distance from the blade root and \(\psi_k(s)\) the local angle of column \(k\)'s blade to the current. The velocity normal to a blade segment is \(u_{\perp,k}=U\sin\psi_k(s)\). A segment broadside to the current experiences the largest load, while one that bends into alignment experiences little normal load. Starting from the mounting angle, the solver alternates between calculating the load on the blade and updating its shape using \(EI_i\), the resistance to bending. This couples the flow exposure to the deformed shape at the prescribed speed.
+
+% 原论文以投影面积和端角近似整列受力；明确本文参考力实际采用的沿叶片积分写法。
+In the column approximation of \citet{zhu2026drag}, blade shape enters through the projected area \(b\int_0^{L_b}|\sin\psi_k(s)|\,\mathrm ds\) and a drag coefficient evaluated from the blade-tip angle. For the reference forces used here, we integrate the distributed load along the computed shape. With \(\rho\) denoting water density and \(C_b\) the reference blade drag coefficient, the signed load per unit length \(q_k\) and the exposed column force magnitude \(D_k\) are
+\begin{equation}
+  \begin{aligned}
+    q_k(s) &= \tfrac12\rho C_b b\,u_{\perp,k}(s)|u_{\perp,k}(s)|,\\
+    D_k &= n_b\left|\int_0^{L_b}q_k(s)\,\mathrm ds\right|.
+  \end{aligned}
+  \label{eq:isolated-blade-load}
+\end{equation}
+
+% 同株遮蔽与总力：给出实际使用的角差系数，并区别于上一小节的株间修正。
+One blade column can enter the wake of another on the same stem. In the reference calculation, columns 1 and 3 retain their exposed forces (\(S_1=S_3=1\)). For column 2, let \(\Delta\psi=|\psi_2(L_b)-\psi_1(L_b)|\) be the absolute difference between its computed tip angle and that of column 1. The shielding factor is \(S_2=0.4+0.6\min(\Delta\psi/120^\circ,1)\). Aligned tips give the strongest shielding, so column 2 contributes 40\% of its exposed force. At a difference of \(120^\circ\) or greater it contributes its full exposed force. Adding the three column contributions to the cylinder drag gives the time-averaged drag on the isolated plant,
+\begin{equation}
+  F_i^{\mathrm{iso}}=\tfrac12\rho C_c d H U^2
+                      +\sum_{k=1}^{3} S_k D_k,
+  \label{eq:method-isolated}
+\end{equation}
+where \(C_c\) is the stem drag coefficient. Thus \(F_i^{\mathrm{iso}}\) already accounts for sheltering among blades on one plant. The coefficient \(c_i\) in~\eqref{eq:drag-prediction} scales that whole-plant reference when neighbouring plants are present.
+
+% 原稿小节 2.2：使用 subsection 自动生成层级编号，避免手写编号重复。
+\subsection{Training and Evaluation}
+\label{sec:2-2}
+
+% 原稿小节 2.2.1：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Training Objective}
+\label{sec:2-2-1}
+
+% 相对误差按工况等权计算；分母下限由本折训练样本决定。
+A batch contains \(B\) experimental conditions. A residual of 0.1~N represents a different fraction of the measured load at the lowest and highest towing speeds. The training objective for both Transformer outputs is the stabilized squared relative error
+
+% 相对误差损失：B为批大小，F_b为实测总力，epsilon_tr为训练子集确定的分母下限。
+\begin{equation}
+  \label{eq:training-loss}
+  \mathcal L=\frac1B\sum_{b=1}^{B}
+\left[\frac{\widehat F_b-F_b}{\max(|F_b|,\varepsilon_{\mathrm{tr}})}\right]^2.
+\end{equation}
+
+% 分母下限同时用于训练和选择检查点，独立的测试指标使用原始预测。
+Here \(F_b\) is the mean measured drag of the paired runs for condition \(b\). We set \(\varepsilon_{\rm tr}\) to the larger of \(10^{-8}\)~N and the fifth percentile of positive forces in the training subset. Above this floor, two conditions with the same fractional error make equal contributions to the loss. For smaller forces the floor bounds the weight given to a fixed absolute residual. We use the same floor for validation loss and compute the test metrics separately from the predictions in newtons.
+
+% 原稿小节 2.2.2：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Optimization and Data Augmentation}
+\label{sec:2-2-2}
+
+% 说明学习率调度、每折随机种子、检查点选择与镜像增强的实际执行顺序。
+We use AdamW, which applies weight decay separately from the adaptive gradient update \citep{loshchilov2019adamw}. The base learning rate is \(3\times10^{-4}\), weight decay is \(10^{-4}\), and the batch size is 32. Given \(T\) planned optimization steps for 500 epochs, we increase the learning rate linearly for \(\min(1000,\operatorname{round}(0.1T))\) steps and then decrease it on a cosine schedule. We cap the gradient norm at one before the parameter update. After each epoch we evaluate the validation loss. If it fails to improve for 100 consecutive epochs, training stops. We restore the weights with the lowest validation loss before predicting the held-out fold. With folds indexed \(k=0,\ldots,4\), the training seed is \(20261113+k\). Table~\ref{tab:training} summarizes these settings.
+% TODO：如需复现实验耗时，补录运行设备、软件版本和每折独立耗时。
+
+After partitioning the original conditions, we append one reflection of every training group. A reflection maps \((x_i,y_i)\) to \((x_i,-y_i)\) and both the common and plant orientations to their negatives modulo \(360^\circ\). Each plant retains its rigidity. We keep the original speed and streamwise force label under the assumption that reflecting a layout across the flow direction preserves its group drag. We recompute the angular features and, for the coefficient model, the isolated forces at the reflected angles. Validation and test sets contain only original conditions. Thus reflection doubles the training examples in each fold without adding independent force measurements.
+
+% 原稿小节 2.2.3：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Cross-Validation and Error Measures}
+\label{sec:2-2-3}
+
+% 指定评估子集、两种划分各自回答的问题，以及如何汇总每个工况的独立测试预测。
+The planned fivefold evaluations use the 291 conditions retained across six orientations (\(0^\circ,60^\circ,\ldots,300^\circ\)), as described in Section~\ref{sec:2-4-3}. The two tows for each condition produce a single force label before splitting. Under random splitting, each fold will hold out approximately one fifth of the conditions for testing and reserve 20\% of the remainder for validation. This protocol allows training and test conditions to share a layout while differing in orientation or speed.
+
+The second protocol groups conditions by plant count. Whole groups will be held out for the outer test fold, and the inner validation subset will also be selected by group. Each layout has a fixed plant count, so holding out a count also holds out its layouts. All learned methods will use the same assignments within each protocol. Pooling the five test folds will give one prediction per condition from a model whose training and validation sets exclude that condition.
+
+Let \(M\) denote the number of pooled test conditions, \(F_m\) the measured drag, and \(e_m=\widehat F_m-F_m\) the signed error in newtons. For mean absolute error (MAE) and root mean square error (RMSE) we compute
+\begin{equation}
+  \mathrm{MAE}=\frac1M\sum_m|e_m|,\qquad
+  \mathrm{RMSE}=\sqrt{\frac1M\sum_m e_m^2}.
+  \label{eq:method-absolute-errors}
+\end{equation}
+RMSE gives more weight to large force discrepancies. For mean absolute percentage error (MAPE) we average \(100|e_m|/F_m\) over conditions with \(F_m>10^{-6}\)~N. All 291 measured forces exceed this threshold. Symmetric MAPE (sMAPE) uses both the measured and predicted magnitudes in the denominator according to
+\begin{equation}
+  \mathrm{sMAPE}=\frac{100}{M}\sum_m
+            \frac{2|e_m|}{|F_m|+|\widehat F_m|}.
+  \label{eq:method-smape}
+\end{equation}
+A term with both forces zero is assigned zero. We compute \(R^2=1-\sum_m e_m^2/\sum_m(F_m-\bar F)^2\), where \(\bar F\) is the mean measured force of the evaluated set. For each protocol we will calculate overall metrics once from the pooled test predictions for the 291 conditions. For speed-specific metrics we apply the same definitions within each towing speed. Signed percentage errors, \(100e_m/F_m\), retain the direction of bias.
+
+% 比较物理参考是否提供增益，并逐项关闭两种空间位置通道。
+\subsubsection{Learned Comparators and Spatial Ablations}
+The isolated-force sum \(F_{\rm base}=\sum_i F_i^{\rm iso}\) estimates how the group would load the sensor if every plant experienced the imposed flow independently. To test the role of this reference, the comparison will include a direct-output Transformer with the same plant encoders and spatial blocks. Its head predicts a force contribution \(f_i=\ln(1+e^{z_i})\) in newtons for each plant. This function, known as softplus, gives a positive force for any real output \(z_i\). The group prediction is \(\widehat F_{\rm direct}=\sum_i f_i\). The comparison with the coefficient model isolates the choice of output rule under the same data split.
+
+We will train three coefficient-model variants by disabling RoPE, relative values, or both. Disabling RoPE replaces \(R_i\) with the identity in~\eqref{eq:method-attention}. Disabling relative values sets \(\widetilde{\mathbf r}_{ij}=\mathbf0\) in~\eqref{eq:method-message}. Every variant retains the same directional mask and global conditioning. Consequently even the variant with both positional terms removed can distinguish an allowed upstream source from an excluded downstream source.
+
+% 为传统回归模型定义固定长度输入；记录标准化与输出截断，便于复现。
+We will fit four conventional regressors using scikit-learn \citep{pedregosa2011scikit}. A fixed input length is obtained by allocating six entries per mounting site. They encode occupancy, the rotated \(x,y\) coordinates, sine and cosine of plant orientation, and \(\ln(EI_i/EI_{\rm ref})\). All six entries are zero at an empty site. Appending \(U\) gives \(37\times6+1=223\) features. The occupancy flag distinguishes an empty site from a plant whose coordinates or encoded material value happen to be zero. These regressors receive the same measured group target, splits, and training reflections as the Transformers.
+
+We use ridge regression with penalty 1, radial-basis support vector regression (SVR) with \(C=10\), \(\epsilon=0.1\), and variance-scaled kernel width, a random forest with 200 trees and at least two examples per leaf, and an MLP with 64 and 32 rectified-linear hidden units trained with Adam for up to 300 iterations. Inputs to ridge, SVR, and the MLP are standardized on the corresponding training set. For SVR and the MLP we also standardize the training targets and convert predictions back to newtons. The forest uses the original feature scales. Negative predictions from these four regressors are clipped to zero before scoring.
+
+% 刚性圆柱公式使用各自的参考速度，并在同一实测群体总力上评估。
+\subsubsection{Rigid-Cylinder Physical Baselines}
+We will evaluate three fixed-formula baselines that replace each plant by a vertical rigid cylinder and omit all blades and flexural-rigidity effects. For each model, group drag is calculated as
+\begin{equation}
+F_{\mathrm{rigid}}=\tfrac12\rho N d H C_{D,\mathrm{ref}}U_{\mathrm{ref}}^2,
+\end{equation}
+where \(NdH\) is the combined frontal area of the submerged stems. The sensor measures the load on stems and blades together. These comparisons quantify the error incurred when a stem-only force law is applied to that measured total.
+
+Writing $\phi$ for the planar solid fraction, which equals the solid volume fraction for equal-height cylinders, the Sonnenwald model uses $U_p=U_b/(1-\phi)$ and
+\begin{equation}
+C_{D,p}=2\left[\frac{6475d+32}{U_pd/\nu}+17d+3.2\phi+0.50\right],
+\end{equation}
+with $d$ in metres \citep{sonnenwald2019estimating}. The Etminan model uses $U_c=U_b/(1-\sqrt{2\phi/\pi})$ and $C_{D,c}=1+10(U_cd/\nu)^{-2/3}$ \citep{etminan2017model}. The Liu--Wang model uses $U_{\mathrm{un}}=f_bf_sU_b$, where
+\begin{equation}
+f_b=\left(1-\frac{\pi d}{4S_y}\right)^{-1},\qquad
+f_s=\sqrt{1-\sqrt{d/S_x}},
+\end{equation}
+and \(C_{D,\mathrm{un}}=1+10(U_{\mathrm{un}}d/\nu)^{-2/3}\) \citep{liu2024drag}. Here \(S_x\) and \(S_y\) are centre spacings along and across the flow. The blockage factor \(f_b\) increases the reference speed as the lateral gap narrows, while \(f_s\) reduces it as streamwise sheltering increases. In all three models we use the nominal towing speed for \(U_b\) and the assumed water kinematic viscosity \(\nu=10^{-6}\ {\rm m^2/s}\). When comparing coefficients on the same velocity scale, we use \(C_{D,b}=C_{D,\rm ref}(U_{\rm ref}/U_b)^2\), which preserves the force.
+
+% 用凸包面积与周长定义有限斑块面积；等效行列间距为本研究引入的几何近似。
+Applying array formulas to a finite irregular layout requires a footprint. For the first two models we convert plant centres to metres and expand their convex hull by \(r=0.075/2\)~m on all sides. If \(A_h\) and \(P_h\) are the area and perimeter of a nondegenerate hull, the resulting area and solid fraction are
+\begin{equation}
+  A_{\rm patch}=A_h+rP_h+\pi r^2,\qquad
+  \phi=\frac{N\pi d^2}{4 A_{\rm patch}}.
+  \label{eq:method-patch}
+\end{equation}
+A line of centres gives a strip with semicircular ends. For the Liu--Wang formula we take the ranges of the centre coordinates along and across the flow and add one grid spacing to each, giving spans \(W_x,W_y\). We round \(\sqrt{NW_x/W_y}\) to the nearest integer and bound it between 1 and \(N\) to obtain the equivalent streamwise column count \(n_x\). The effective row count is \(N/n_x\), giving \(S_x=W_x/n_x\) and \(S_y=W_y/(N/n_x)\). These geometric estimates specify how to apply the published array laws to our layouts. All three baselines use \(d=0.015\)~m, \(H=0.17\)~m, and \(\rho=1000\ {\rm kg/m^3}\). They fit no coefficients to the force measurements and return the same prediction for a given condition in either split.
+
+% 原稿小节 2.3：使用 subsection 自动生成层级编号，避免手写编号重复。
+\subsection{Experimental Setup}
+\label{sec:2-3}
+
+% 原稿小节 2.3.1：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Biomimetic Aquatic Plants and Group Configurations}
+\label{sec:2-3-1}
+
+% 区分实物刚度类别、排列与物理求解器的几何输入；缺少的试样量测集中列在参数表。
+Each biomimetic plant combines a rigid support with flexible blades. The three blade materials are represented by flexural rigidities of \(8.000\times10^{-7}\), \(5.907\times10^{-6}\), and \(2.080\times10^{-5}\ {\rm N\,m^2}\). A plant retains its material assignment as the plate rotates. This makes it possible to compare the same plant arrangement at several angles to the flow while preserving the spatial distribution of rigidity. The reference model represents the blades by three columns spaced \(120^\circ\) apart. Table~\ref{tab:equipment} distinguishes the numerical blade geometry from dimensions that require specimen measurements.
+
+The mounting plate has 37 sites on a hexagonal grid. Its seven rows contain 4, 5, 6, 7, 6, 5, and 4 sites, with the central site at the origin. A layout specifies both the occupied sites and their material classes. The 17 layouts contain 4, 5, 6, 8, 10, 12, 18, 20, or 22 plants. The corresponding numbers of layouts are 3, 2, 2, 3, 2, 2, 1, 1, and 1. Thus, for example, all 18-plant observations come from one layout, while the four-plant observations cover three layouts. This distinction matters when interpreting the count-grouped evaluation.
+% TODO：构型图启用后，通过 fig:configurations 引用图中材料分布及零度方位。
+
+% 原稿图4：单株与刚度测量：照片及尺寸图应标出刚性支架、三列叶片和三类抗弯刚度。
+% 启用方式：填写空花括号中的图片文件名，并取消以下整个环境每行开头的一个百分号。
+% figure 为单栏图，figure* 为跨双栏图；[!t] 建议页顶放置；centering 用于居中。
+% \begin{figure}[!t]
+%   \centering
+%   \includegraphics[width=\SingleFigureWidth]{}% TODO：在空花括号内填入图片文件名。
+%   \caption{Biomimetic plant geometry and flexural-rigidity measurements, including the rigid support, blade columns, and rigidity classes.}% 图题用英文，并置于图片下方。
+%   \label{fig:specimen}% 标签置于 caption 后，便于自动编号。
+% \end{figure}
+
+% 原稿图5：群体构型：绘制17种构型俯视图，标注株数、空位、材料、实际间距、来流方向及0度基准。
+% 启用方式：填写空花括号中的图片文件名，并取消以下整个环境每行开头的一个百分号。
+% figure 为单栏图，figure* 为跨双栏图；[!t] 建议页顶放置；centering 用于居中。
+% \begin{figure*}[!t]
+%   \centering
+%   \includegraphics[width=\WideFigureWidth]{}% TODO：在空花括号内填入图片文件名。
+%   \caption{Top views of the 17 plant configurations, indicating plant counts, rigidity classes, grid spacing, incoming flow, and the reference orientation.}% 图题用英文，并置于图片下方。
+%   \label{fig:configurations}% 标签置于 caption 后，便于自动编号。
+% \end{figure*}
+
+% 原稿小节 2.3.2：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Flume and Towing System}
+\label{sec:2-3-2}
+
+% 说明拖车目标速度与模型来流速度的关系。
+The towing carriage moved the mounted plants through the water at a prescribed speed. We use the carriage set point as the incident speed \(U\) supplied to the physical and learned models. The immersed stem length was 0.17~m and the distance between adjacent mounting sites was 0.075~m. The former sets the stem frontal area in~\eqref{eq:method-isolated}, while the latter converts model coordinates to physical separations. The operating water depth and clearances to the flume walls, bed, and free surface are needed to quantify confinement effects.
+% TODO：依据装置记录补充水槽尺寸、工作水深、边界间距与试件连接方式。
+
+% 原稿图6：实验装置：展示拖曳系统整体布局，并标明来流方向、传感器方向和0度姿态的对应关系。
+% 启用方式：填写空花括号中的图片文件名，并取消以下整个环境每行开头的一个百分号。
+% figure 为单栏图，figure* 为跨双栏图；[!t] 建议页顶放置；centering 用于居中。
+% \begin{figure}[!t]
+%   \centering
+%   \includegraphics[width=\SingleFigureWidth]{}% TODO：在空花括号内填入图片文件名。
+%   \caption{Overview of the flume, towing system, plant mounting, force sensor, and motion measurement system.}% 图题用英文，并置于图片下方。
+%   \label{fig:setup}% 标签置于 caption 后，便于自动编号。
+% \end{figure}
+
+% 原稿小节 2.3.3：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Force Measurement}
+\label{sec:2-3-3}
+
+% 说明六轴测力记录及顺流向阻力的取得方式。
+The six-axis sensor recorded three force components, \(F_X,F_Y,F_Z\), and three moments for the mounted group at 1,000~Hz. We resolved the two horizontal force components along the towing direction to obtain group drag.
+% TODO：从仪器档案补充型号、量程、精度、标定、试前调零、空架扣除和同步触发方式。
+
+
+
+% 设备与试样参数集中列于方法末尾，通过标签引用以适应表号调整。
+Equipment and specimen parameters are consolidated in Table~\ref{tab:equipment}.
+
+% 原稿小节 2.4：使用 subsection 自动生成层级编号，避免手写编号重复。
+\subsection{Data Collection and Dataset Construction}
+\label{sec:2-4}
+
+% 原稿小节 2.4.1：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Test Conditions and Towing Protocol}
+\label{sec:2-4-1}
+
+% 先按单次拖曳的时间顺序说明操作，再列出各工况和重复次数。
+Force recording began about 1~s before the carriage started moving. We define \(t=0\) as the onset of carriage motion. At each target speed \(U\), the 6~s of motion comprised three phases.
+
+\begin{itemize}
+  \item \textbf{Acceleration (0--1~s).} The carriage accelerated gradually from rest to \(U\) over the first second to limit disturbances at the water surface as the plant group began to move.
+  \item \textbf{Constant-speed towing (1--5~s).} The carriage held \(U\) for 4~s. To calculate the mean streamwise drag for each tow, we used the interval \([1,5)\)~s after motion onset, corresponding to \([2,6)\)~s from the start of the force file. At 1,000~Hz this window contains 4,000 samples per channel.
+  \item \textbf{Deceleration (5--6~s).} At the end of the constant-speed phase, the carriage slowed smoothly from \(U\) over the final second and came to rest at \(t=6\)~s.
+\end{itemize}
+
+% 工况由构型、整组方位角与名义速度共同确定；两轮拖曳合并成一个标签。
+For each of the 17 layouts, we analyzed six group orientations of \(0^\circ\), \(60^\circ\), \(120^\circ\), \(180^\circ\), \(240^\circ\), and \(300^\circ\). Each orientation was tested at target speeds \(U\) of 0.2, 0.3, and 0.4~m/s. Two tows per combination gave \(17\times6\times3=306\) paired conditions and 612 individual tows.
+% TODO：原始实验日志中补充工况顺序、随机化方式及配对两轮的时间间隔。
+
+% 原稿小节 2.4.2：使用 subsubsection 自动生成层级编号，避免手写编号重复。
+\subsubsection{Signal Processing and Screening of Paired Runs}
+\label{sec:2-4-2}
+
+% 完整文件先检查数值有效性；截取稳态窗后，六个通道分别低通、截尾、求均值。
+We checked the full force record for six numeric, finite channels before extracting the steady window. The processing used for this dataset performs no gap interpolation. A record ending before the full window is available cannot supply a comparable run mean. For a complete window we applied a fifth-order Butterworth low-pass filter with a 2~Hz cutoff to each channel in forward and reverse time. This attenuates rapid variation without shifting the filtered signal in time.
+
+Within each channel, we sorted the \(N\) filtered force or moment values in ascending order. Let \(v_{(r)}\) be the \(r\)th value and \(k=\lfloor0.10N\rfloor\) the number removed from each end. The trimmed run mean is
+\begin{equation}
+  \bar v_{\rm trim}=\frac{1}{N-2k}\sum_{r=k+1}^{N-k}v_{(r)}.
+  \label{eq:method-trim}
+\end{equation}
+This procedure removes the lowest and highest 10\% by amplitude within the constant-speed interval. We take the resulting horizontal means \(F_X,F_Y\) and rotate them through the full experimental angle \(\theta\) into the \(0^\circ\) reference frame using
+
+% 传感器坐标旋转：theta为完整实验角度，将FX与FY转换为0度参考系中的两个水平分量。
+\begin{equation}
+  \label{eq:force-rotation}
+  \begin{aligned} F_{X0} &= F_X\cos\theta+F_Y\sin\theta, \\ F_{Y0} &= -F_X\sin\theta+F_Y\cos\theta. \end{aligned}
+\end{equation}
+
+% 分清传感器坐标转换、重复性筛选和植株坐标旋转三个不同步骤。
+Angles increase clockwise when viewed from above. The signed component \(F_{X0}\) is the streamwise drag assigned to a run. The other horizontal component, the vertical force, and the moments are retained with the record. The two horizontal sensor channels must be reduced and rotated in the same order for every orientation.
+% TODO：装置示意图补录传感器正向、物理零度标记与模型来流方向的对应关系。
+
+For two complete runs at the same layout, angle, and speed, let \(F_1,F_2\) be their respective \(F_{X0}\) values. We express disagreement as a percentage of their mean magnitude,
+\begin{equation}
+  r_{\rm pair}=\frac{2|F_1-F_2|}{|F_1|+|F_2|}\times100\%.
+  \label{eq:method-repeatability}
+\end{equation}
+If both forces vanish, we set \(r_{\rm pair}=0\). The denominator treats the two runs symmetrically. We retain pairs with unrounded \(r_{\rm pair}\le15\%\) and assign the arithmetic mean \(F=(F_1+F_2)/2\) as the measured drag for that condition. For each retained pair the two-run sample standard deviation is \(s=|F_1-F_2|/\sqrt2\). Error bars of \(F\pm s\) describe repeatability of these two runs. Common offsets in both measurements, including calibration bias, would be invisible to this check.
+
+For each condition, we associated the measured drag with the towing speed and the plant positions and flexural rigidities for that layout. Each \(60^\circ\) clockwise turn maps the hexagonal grid onto itself. The positions were taken from the grid at the prescribed orientation, in units of grid spacing, with each plant's rigidity carried with its mounting site. We used the same orientation \(\theta\) to resolve the measured force in~\eqref{eq:force-rotation}.
+
+% 实验矩阵与筛选统计：跨双栏三线表；表号按新的正文顺序自动生成。
+% caption 为表题，置于表格上方；label 为供正文 ref 使用的稳定标签。
+\begin{table*}[!t]
+  \caption{Screening of the six orientations using the four-second constant-speed interval}
+  \label{tab:screening}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{\TableColumnPadding}
+  \renewcommand{\arraystretch}{\TableRowStretch}
+  \begin{tabularx}{\TableWidth}{@{}>{\hsize=0.85\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=0.8\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=0.95\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=1.45\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=1.2\hsize\linewidth=\hsize\raggedleft\arraybackslash}X>{\hsize=0.75\hsize\linewidth=\hsize\raggedleft\arraybackslash}X@{}}
+    \toprule
+    Nominal speed (m/s) & Tows & Paired conditions & Pair difference above 15\% & Incomplete force records (pairs) & Retained conditions \\
+    \midrule
+    0.2 & 204 & 102 & 10 & 2 & 90 \\
+    0.3 & 204 & 102 & 2 & 1 & 99 \\
+    0.4 & 204 & 102 & 0 & 0 & 102 \\
+    Total & 612 & 306 & 12 & 3 & 291 \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+% 将原Results中的数据质量与重复性统计归入方法的数据集构建部分。
+\subsubsection{Data Quality and Repeatability}
+\label{sec:2-4-3}
+
+% 先排除缺少完整四秒记录的配对工况，再对其余工况计算重复拖曳相对差异。
+Table~\ref{tab:screening} summarizes all 306 paired conditions. Three pairs contained a force record too short to cover the four-second window. Among the 303 complete pairs, the median relative difference between tows was 1.95\% and the 95th percentile was 13.20\%. Twelve pairs exceeded the 15\% difference threshold, including ten at 0.2~m/s and two at 0.3~m/s. All 102 pairs at 0.4~m/s passed both checks. The dataset therefore contains 291 measured group forces, with 90 at 0.2~m/s, 99 at 0.3~m/s, and 102 at 0.4~m/s.
+
+All 17 layouts and six orientations are represented among the retained conditions. Their measured group drag ranged from 0.514 to 6.469~N, with a median of 2.130~N.
+
+% 方法部分的最后一个小节集中列出模型训练与设备试样参数。
+\subsection{Summary of Model and Experimental Parameters}
+\label{sec:2-5}
+
+% 正文通过稳定标签引用两张参数表；表号由 LaTeX 按当前顺序自动生成。
+Tables~\ref{tab:training} and~\ref{tab:equipment} summarize the model and training settings and the equipment and specimen parameters, respectively.
+
+% 说明单株参考模型的叶片几何设置，以及尚待从实验记录补充的信息。
+The isolated-plant reference model uses blade length \(L_b=0.050\)~m, width \(b=0.025\)~m, thickness \(t=0.002\)~m, and \(n_b=3\) blades per column. Table~\ref{tab:equipment} lists the specimen and instrument details that still require verification from experimental records.
+
+% 两张参数表共用一个跨栏浮动块，保证相邻显示；各自保留独立 caption、label 与表号。
+\begin{table*}[!t]
+% 第一张表：模型与训练参数；参考抗弯刚度已改为正文解释，保留原截断区间。
+  \caption{Model and training parameters}
+  \label{tab:training}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{\TableColumnPadding}
+  \renewcommand{\arraystretch}{\TableRowStretch}
+  \begin{tabularx}{\TableWidth}{@{}>{\hsize=0.9\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=1.1\hsize\linewidth=\hsize\raggedright\arraybackslash}X@{}}
+    \toprule
+    Parameter & Value \\
+    \midrule
+    Plant-level encoder / global encoder & 3\ensuremath{\rightarrow}128\ensuremath{\rightarrow}256 / 3\ensuremath{\rightarrow}64\ensuremath{\rightarrow}256, SiLU activation \\
+    Feature dimension / number of blocks / attention heads & 256 / 4 / 8 \\
+    Feed-forward hidden dimension / dropout & 1024 / 0.05 \\
+    Relative geometry encoder / correction head hidden dimension & 3\ensuremath{\rightarrow}64\ensuremath{\rightarrow}64\ensuremath{\rightarrow}256 / 128 \\
+    RoPE base / directional mask tolerance & 10000 / \(10^{-6}\) in dimensionless coordinates \\
+    Clipping interval for the log correction factor & \([-5,5]\) \\
+    Optimizer / learning rate / weight decay & AdamW / \(3\times10^{-4}\) / \(10^{-4}\) \\
+    Batch size / maximum epochs / early stopping patience & 32 / 500 / 100 epochs \\
+    Maximum gradient norm / base random seed & 1 / 20261113 (fold \(k\) adds \(k\), starting at zero) \\
+    Data augmentation / conditioning & Reflection for training samples. Conditioning is applied to normalized features, standard values, and relative values. \\
+    \bottomrule
+  \end{tabularx}
+
+  % 两表之间的间距由文件开头的集中参数控制。
+  \par\vspace{\ParameterTableGap}
+
+% 第二张表：设备与试样参数；保留其全部原有条目。
+  \caption{Equipment and specimen parameters}
+  \label{tab:equipment}
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{\TableColumnPadding}
+  \renewcommand{\arraystretch}{\TableRowStretch}
+  \begin{tabularx}{\TableWidth}{@{}>{\hsize=0.78\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=1.22\hsize\linewidth=\hsize\raggedright\arraybackslash}X>{\hsize=1.0\hsize\linewidth=\hsize\raggedright\arraybackslash}X@{}}
+    \toprule
+    Item & Available information or model value & Information to add \\
+    \midrule
+    Rigid support & Model diameter of 0.015 m; measured immersed length of 0.17 m used for drag; previously recorded nominal total height of 0.23 m & Total-height verification and dimensional tolerances (\texttt{xxx}) \\
+    Individual blade & Model length 0.050 m, width 0.025 m, and thickness 0.002 m & Measured dimensions and tolerances by material \\
+    Blade arrangement & Three columns spaced \(120^\circ\) apart, with three blades per column (nine in total) & Specimen photographs and mounting dimensions \\
+    Blade flexural rigidity & \(8.000\times10^{-7}\), \(5.907\times10^{-6}\), and \(2.080\times10^{-5}\) N\ensuremath{\cdot}m\textsuperscript{2} & Measurement method, number of repeats, and measurement error (\texttt{xxx}) \\
+    Water and single-plant model parameters & Water density \(1000\ {\rm kg/m^3}\). Blade and cylinder drag coefficients \(C_b=2.0\) and \(C_c=1.2\), respectively. & Experimental water temperature \\
+    Six-axis force sensor & Force and moment sampling rate of 1,000~Hz & Model, range, accuracy, calibration, and original measurement units (\texttt{xxx}) \\
+    Flume and group mounting & 37-point grid, 17 configurations, measured centre spacing of 0.075 m, and immersed stem length of 0.17 m & Flume dimensions, water depth, and boundary clearances (\texttt{xxx}) \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+% 在进入 Results 前排完方法部分的浮动图表，避免参数汇总漂移到结果部分。
+\FloatBarrier
+
+% 结果部分保留三项比较的设计，表中指标待本批次评估后填写。
+\section{Results and Discussion}
+\label{sec:3}\label{sec:results-discussion}
+
+Model evaluation on the 291 retained conditions is pending. The three comparisons below use the measured group force from each pair of tows as their common target. For learned models, the random-condition and plant-count splits address different questions about transfer to other towing conditions and to previously unseen plant counts and their layouts.
+
+% 文献对照区分茎秆与整株参考力，以及有符号误差的意义。
+\subsection{Comparison with Published Drag Models}
+\label{sec:3-1}\label{sec:literature-comparison}
+
+We will compare the rigid-cylinder formulas of \citet{sonnenwald2019estimating}, \citet{etminan2017model}, and \citet{liu2024drag} with the isolated-plant force sum and the coefficient Transformer. The cylinder formulas use the immersed stems, whereas the sensor measures drag on stems and blades together. The isolated-plant sum includes blade bending and sheltering between columns on the same stem \citep{zhu2026drag} and treats each plant as exposed to the imposed flow.
+
+For each method, the signed relative error \(100(\widehat F-F)/F\) will show how far a prediction lies above or below the measured group force. The Transformer comparison will use test predictions from the random-condition split. Group-force measurements alone cannot resolve the separate contributions of blade bending, wake sheltering, and lateral blockage.
+
+% 学习方法比较共用两种划分和五项误差指标。
+\subsection{Comparison with Conventional Machine Learning Methods}
+\label{sec:3-2}\label{sec:ml-comparison}
+
+Table~\ref{tab:ml-benchmark} lists the four conventional regressors and the two Transformer outputs to be evaluated on the same folds. The conventional models use the 37-site grid encoding. All methods share the plant and towing inputs, reflected training examples, and measured force target. Only the coefficient Transformer also takes an isolated-plant reference force for each plant.
+
+\begin{table*}[!t]
+\caption{Planned group-drag comparison on 291 conditions. Blank metric cells await evaluation. MAE and RMSE are in newtons, MAPE and sMAPE are in percent, and arrows indicate the preferred direction.}
+\label{tab:ml-benchmark}
+\centering\footnotesize
+\setlength{\tabcolsep}{\TableColumnPadding}
+\renewcommand{\arraystretch}{\TableRowStretch}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
+\toprule
+ & \multicolumn{5}{c}{Random sample split} & \multicolumn{5}{c}{Held-out plant counts} \\
+\cmidrule(lr){2-6}\cmidrule(l){7-11}
+Method & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ \\
+\midrule
+Ridge regression &  &  &  &  &  &  &  &  &  &  \\
+SVR &  &  &  &  &  &  &  &  &  &  \\
+MLP &  &  &  &  &  &  &  &  &  &  \\
+Random forest &  &  &  &  &  &  &  &  &  &  \\
+\midrule
+Transformer, direct &  &  &  &  &  &  &  &  &  &  \\
+Transformer, coefficient &  &  &  &  &  &  &  &  &  &  \\
+\bottomrule
+\end{tabular*}
+
+\par\vspace{\ParameterTableGap}
+\caption{Planned comparison of force outputs and spatial encoding on 291 conditions. Dashes in the encoding columns indicate that the isolated-plant sum has no attention mechanism. Blank metric cells await evaluation. Units and arrows follow Table~\ref{tab:ml-benchmark}.}
+\label{tab:result-ablation}
+\centering\footnotesize
+\setlength{\tabcolsep}{\TableColumnPadding}
+\renewcommand{\arraystretch}{\TableRowStretch}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccrrrrrrrrrr@{}}
+\toprule
+ &  &  & \multicolumn{5}{c}{Random sample split} & \multicolumn{5}{c}{Held-out plant counts} \\
+\cmidrule(lr){4-8}\cmidrule(l){9-13}
+Output & RoPE & Rel. values & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ & $R^2\!\uparrow$ & MAE$\downarrow$ & RMSE$\downarrow$ & MAPE$\downarrow$ & sMAPE$\downarrow$ \\
+\midrule
+Isolated sum & -- & -- &  &  &  &  &  &  &  &  &  &  \\
+Direct force & On & On &  &  &  &  &  &  &  &  &  &  \\
+\midrule
+Coefficient & Off & Off &  &  &  &  &  &  &  &  &  &  \\
+Coefficient & On & Off &  &  &  &  &  &  &  &  &  &  \\
+Coefficient & Off & On &  &  &  &  &  &  &  &  &  &  \\
+Coefficient & On & On &  &  &  &  &  &  &  &  &  &  \\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+% 消融：先分离物理参考与学习修正，再比较注意力权重与值向量中的两种位置编码。
+\subsection{Ablation of the Force Output and Spatial Encoding}
+\label{sec:3-3}\label{sec:ablation-studies}
+
+Table~\ref{tab:result-ablation} separates two architectural choices. For the force output, the isolated-plant sum fixes each correction coefficient at one. The learned alternatives either scale the reference forces or predict the plant forces directly with the same spatial encoder. For the spatial encoding, four coefficient-model variants use all combinations of RoPE and relative values. RoPE modifies the attention weights, and relative values introduce displacement into the information passed between plants. All four variants retain the directional mask and global conditioning.
+
+
+
+% 在结论之前排完结果图表，图表标签不依赖手写编号。
+\FloatBarrier
+
+\section{Conclusions}
+\label{sec:4}
+\label{sec:conclusions}
+
+The 612 tows across 17 layouts, six orientations, and three speeds yielded 291 paired group-drag measurements that cover the full four-second constant-speed window and satisfy the 15\% repeatability criterion. The force sensor records the total load on the group. Independent measurements on plants within a group would be needed to validate how a model distributes that load among its members.
+
+The proposed comparison will test whether scaling isolated-plant forces and encoding relative positions improve group-drag estimates under the two data splits. Predictive accuracy and the relative contributions of these model choices remain to be established on the 291 retained conditions.
+
+% ==================== 参考文献：作者年份引用与按作者排序 ====================
+% plainnat.bst 与 natbib 配套，生成作者年份信息，并按作者姓氏及年份排序。
+% references 对应同目录 references.bib；本工程按用户要求采用作者年份引用。
+% 推荐在本目录执行 latexmk -pdf paper.tex，自动运行 BibTeX 并完成所有编译轮次。
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

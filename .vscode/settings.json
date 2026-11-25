@@ -30,5 +30,54 @@
     "markdown-pdf.outputDirectory": "",
     "markdown-pdf.convertOnSave": false,
     "markdown-pdf.breaks": false,
-    "markdown-pdf.executablePath": "C:/Program Files/Google/Chrome/Application/chrome.exe"
+    "markdown-pdf.executablePath": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+
+    // PDF 输出到源文件所在的 article 目录，使用 VS Code 内置分页阅读器预览。
+    "latex-workshop.latex.outDir": "%DIR%",
+    "latex-workshop.view.pdf.viewer": "tab",
+
+    // 英文稿使用默认的 pdfLaTeX；中文稿首行按名称指定 XeLaTeX，两者均由 latexmk 处理引用。
+    "latex-workshop.latex.recipes": [
+        {
+            "name": "latexmk（pdfLaTeX + BibTeX）",
+            "tools": ["article-latexmk"]
+        },
+        {
+            "name": "latexmk（XeLaTeX + BibTeX）",
+            "tools": ["article-xelatexmk"]
+        }
+    ],
+    // -cd 切换到主文件目录；-outdir 指定输出目录；%DOC_EXT% 是包含扩展名的完整源文件路径。
+    // SyncTeX 用于源码与 PDF 之间的定位；其余开关控制错误显示与停止时机。
+    "latex-workshop.latex.tools": [
+        {
+            "name": "article-latexmk",
+            "command": "latexmk",
+            "args": [
+                "-cd",
+                "-pdf",
+                "-synctex=1",
+                "-interaction=nonstopmode",
+                "-file-line-error",
+                "-halt-on-error",
+                "-outdir=%OUTDIR%",
+                "%DOC_EXT%"
+            ]
+        },
+        {
+            "name": "article-xelatexmk",
+            "command": "latexmk",
+            "args": [
+                "-cd",
+                "-xelatex",
+                "-synctex=1",
+                "-interaction=nonstopmode",
+                "-file-line-error",
+                "-halt-on-error",
+                "-outdir=%OUTDIR%",
+                "%DOC_EXT%"
+            ]
+        }
+    ],
+    "latex-workshop.latex.recipe.default": "first"
 }

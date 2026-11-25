@@ -11,6 +11,7 @@ import copy
 import csv
 import hashlib
 import io
+import inspect
 import json
 import math
 import os
@@ -52,13 +53,21 @@ DEFAULT_SPACE = {
     "model.n_heads": {"type": "categorical", "choices": [4, 8,16]},
     "model.n_layers": {"type": "categorical", "choices": [1, 2, 3, 4,5,6,7,8]},
     "ffn_multiplier": {"type": "categorical", "choices": [1,2, 4,8,16]},
-    "model.dropout": {"type": "float", "low": 0.0, "high": 0.25},
-    "training.learning_rate": {"type": "float", "low": 3e-5, "high": 1e-3, "log": True},
-    "training.weight_decay": {"type": "float", "low": 1e-6, "high": 1e-2, "log": True},
+    "model.dropout": {"type": "float", "low": 0.0, "high": 0.75},
+    "training.learning_rate": {"type": "float", "low": 3e-5, "high": 3e-3, "log": True},
+    "training.weight_decay": {"type": "float", "low": 1e-6, "high": 3e-2, "log": True},
     "training.batch_size": {"type": "categorical", "choices": [16, 32, 64]},
 }
 SPLIT_MODES = ("sample", "plant_count")
 SCORE_SPLITS = ("test", "validation")
+# 旧版本保存整个脚本的摘要；这些历史版本使用当前项目原有的评分方式。
+LEGACY_TUNE_HASHES = {
+    "add4e188ec84a2dabb8b2950f1a11e8084ddae9ab3e01b849cd2f6e7079bc465",
+    "e21beac135f8e77cd9b6f56f40f3cf579325c874067043d4eccc88b2555d5916",
+    "a8e645f37040a1104d4bacc8cb5067c04fcacc653f64ff75c304bed998eb583a",
+    "4dd2afaabf97fa526c0583d19288b7b52fecf252d8f41a9ca3f6583b06242fb0",
+}
+LEGACY_EVALUATION_HASH = "7542b2b832f3f22b9a4b8a3c3f6a7786078ce76c056caad5b3c1274cd1711ec8"
 STUDY_NAME = "sample_plant_count_mape"
 LEGACY_MANIFEST_KIND = "vegetation_hyperparameter_search_v1"
 MANIFEST_KIND = "vegetation_hyperparameter_search_v2"
@@ -362,7 +371,7 @@ def prepare_plan(arguments: argparse.Namespace) -> tuple[dict[str, Any], Any, di
         for mode, folds in splits.items()
     }
     # 记录训练源文件摘要，避免修改模型代码后不知情地混用旧分数。
-    sources = [PROJECT_ROOT / "model/train.py", Path(__file__).resolve()]
+    sources = [PROJECT_ROOT / "model/train.py"]
     for directory in ("hydro", "models", "training"):
         sources.extend(sorted((PROJECT_ROOT / "model" / directory).rglob("*.py")))
     identity = {
@@ -374,20 +383,91 @@ def prepare_plan(arguments: argparse.Namespace) -> tuple[dict[str, Any], Any, di
         "score_split": arguments.score_split, "objective": "(sample.MAPE_D + plant_count.MAPE_D) / 2",
         "source_sha256": {str(path.relative_to(PROJECT_ROOT)): file_digest(path) for path in sources},
     }
+    # 调度和默认搜索范围可独立调整，训练及计分实现继续参与身份校验。
+    identity["source_sha256"][str(Path(__file__).relative_to(PROJECT_ROOT))] = evaluation_hash()
     return config, dataset, splits, identity
 
 
-def ensure_manifest(root: Path, identity: dict[str, Any]) -> None:
-    """保存 identity；恢复时拒绝把不同数据、划分、预算或空间混成同一次搜索。"""
+def evaluation_hash() -> str:
+    """为影响参数解释、训练和评分的实现及常量计算稳定摘要。"""
+    functions = (prepare_plan, candidate_config, prediction_statistics, aggregate_statistics,
+                 evaluate_fold, evaluate_candidate)
+    return digest([SPLIT_MODES, MAX_SEED, *(inspect.getsource(function) for function in functions)])
+
+
+def expanded_distributions(old: dict, new: dict) -> dict:
+    """比较 old 和 new 两份范围，返回包含全部旧取值的新 Optuna 分布。"""
+    distributions = require_optuna().distributions
+    if old.keys() != new.keys():
+        raise ValueError("搜索参数名称变化，无法按原参数组合继承历史。")
+    result = {}
+    for name, spec in new.items():
+        previous = old[name]
+        kind = spec["type"]
+        if previous["type"] != kind:
+            raise ValueError(f"{name} 的参数类型发生变化。")
+        if kind == "categorical":
+            # 按实际取值重新编码，候选项重排后仍能正确解释原先的整数索引。
+            choices = spec["choices"]
+            if not set(map(canonical_json, previous["choices"])).issubset(map(canonical_json, choices)):
+                raise ValueError(f"{name} 移除了旧候选值。")
+            result[name] = distributions.CategoricalDistribution(choices)
+        else:
+            low, high = spec["low"], spec["high"]
+            log = spec.get("log", DEFAULT_LOG_SAMPLING)
+            if low > previous["low"] or high < previous["high"] or log != previous.get("log", DEFAULT_LOG_SAMPLING):
+                raise ValueError(f"{name} 缩小了范围或改变了对数采样设置。")
+            if kind == "int":
+                # 新步长可以更细，但原整数网格的起点与间隔必须仍落在新网格上。
+                step = spec.get("step", DEFAULT_INT_STEP)
+                if (previous["low"] - low) % step or previous.get("step", DEFAULT_INT_STEP) % step:
+                    raise ValueError(f"{name} 的新步长无法覆盖旧整数网格。")
+                result[name] = distributions.IntDistribution(low, high, log=log, step=step)
+            else:
+                result[name] = distributions.FloatDistribution(low, high, log=log)
+    return result
+
+
+def ensure_manifest(root: Path, identity: dict[str, Any], storage: Any = DEFAULT_INHERIT) -> str:
+    """在 root 核对 identity；扩展时在 storage 中复制历史并返回当前 study 名称。"""
     path = root / MANIFEST_FILE
-    if path.exists():
-        existing = read_json(path)
-        if existing.get("kind") == LEGACY_MANIFEST_KIND:
-            raise ValueError("此目录是旧版单种子搜索。旧记录已保留；多种子搜索请使用新 --output-dir，例如 output/hyperparameter_search_multiseed。仅更新旧结果的帕累托 JSON/图可运行 --refresh-pareto。")
-        if existing != identity:
-            raise ValueError("搜索身份不一致：数据、训练代码、搜索空间或评估预算发生变化。请恢复原设置，或指定新的 --output-dir。")
-    else:
+    if not path.exists():
         atomic_json(path, identity)
+        return STUDY_NAME
+    existing = read_json(path)
+    name = existing.pop("study_name", STUDY_NAME)
+    if existing.get("kind") == LEGACY_MANIFEST_KIND:
+        raise ValueError("此目录是旧版单种子搜索。多种子搜索请使用新 --output-dir。")
+
+    # 仅将已知旧版本的全文件摘要转换为对应的评估实现摘要，其他源码仍逐一比较。
+    sources = existing.get("source_sha256", {})
+    key = str(Path("model") / "tune.py")
+    if sources.get(key) in LEGACY_TUNE_HASHES:
+        sources[key] = LEGACY_EVALUATION_HASH
+    changed = {field for field in existing.keys() | identity.keys() if existing.get(field) != identity.get(field)}
+    if changed - {"space"}:
+        raise ValueError(f"搜索身份不一致，变化字段为 {sorted(changed)}。请恢复评估设置或指定新的 --output-dir。")
+    if not changed:
+        return name
+
+    # 使用新 study 可以兼容 Optuna 对同名分类参数的限制。原 study 保留在同一个数据库中。
+    distributions = expanded_distributions(existing["space"], identity["space"])
+    optuna = require_optuna()
+    previous = optuna.load_study(study_name=name, storage=storage)
+    target = f"{STUDY_NAME}_{digest(identity['space'])}"
+    # 每次扩展从原记录完整重建；只有全部复制成功后才原子切换入口。
+    # 名称包含来源，候选顺序恢复为过去版本时也不会覆盖已有 study。
+    target = f"{target}_{digest(name)}"
+    if target in optuna.study.get_all_study_names(storage):
+        optuna.delete_study(study_name=target, storage=storage)
+    migrated = optuna.create_study(study_name=target, storage=storage, direction=previous.direction)
+    for trial in previous.get_trials(deepcopy=True):
+        # 保留编号顺序、状态、中间分数、种子及折记录；部分抽样只替换已经记录的参数分布。
+        trial.distributions = {key: distributions[key] for key in trial.params}
+        migrated.add_trial(trial)
+    atomic_json(path, {**identity, "study_name": target})
+    print(f"已扩展搜索范围并继承 {len(previous.trials)} 条试验记录。", flush=True)
+    return target
 
 
 def prediction_statistics(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -421,7 +501,7 @@ def cleanup_checkpoints(folder: Path, evaluation_root: Path) -> None:
         path.unlink(missing_ok=True)
 
 
-def evaluate_fold(config: dict[str, Any], dataset: Any, split: Any, mode: str, folder: Path, score_split: str, keep_checkpoints: bool, evaluation_root: Path) -> dict[str, Any]:
+def evaluate_fold(config: dict[str, Any], dataset: Any, split: Any, mode: str, folder: Path, score_split: str, keep_checkpoints: bool, evaluation_root: Path, *, export_plants: bool = False) -> dict[str, Any]:
     """训练一个 split 并返回指标；mode 为分组方式，folder 为独立产物目录。
 
     config 提供当前参数，dataset 为共享数据集；score_split 决定评价 validation/test。
@@ -451,6 +531,12 @@ def evaluate_fold(config: dict[str, Any], dataset: Any, split: Any, mode: str, f
         writer.writeheader()
         writer.writerows(prediction.predictions)
         atomic_text(folder / "predictions.csv", buffer.getvalue(), encoding="utf-8-sig")
+        # export_plants 仅在复现某个候选参数时开启；普通超参数搜索不额外占用磁盘。
+        if export_plants:
+            with (folder / "plants.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+                plant_writer = csv.DictWriter(stream, fieldnames=list(prediction.plant_coefficients[0]))
+                plant_writer.writeheader()
+                plant_writer.writerows(prediction.plant_coefficients)
         atomic_json(folder / "result.json", result)
         return result
     finally:
@@ -690,10 +776,11 @@ def refresh_pareto(root: Path) -> None:
     with search_lock(root):
         storage = optuna.storages.RDBStorage(url=f"sqlite:///{(root / DATABASE_FILE).as_posix()}", engine_kwargs={"connect_args": {"timeout": SQLITE_TIMEOUT}})
         try:
-            study = optuna.load_study(study_name=STUDY_NAME, storage=storage)
+            study = optuna.load_study(study_name=read_json(root / MANIFEST_FILE).get("study_name", STUDY_NAME), storage=storage)
             write_pareto_outputs(study, root)
         finally:
             storage.remove_session()
+            storage.engine.dispose()
 
 
 def export_results(study: Any, root: Path, space: dict[str, Any]) -> None:
@@ -737,7 +824,7 @@ def next_trial(study: Any, storage: Any, space: dict[str, Any], seed: int, argum
         explore = random.Random(sampler_seed).random() < arguments.random_fraction
         sampler = optuna.samplers.RandomSampler(seed=sampler_seed) if explore else optuna.samplers.TPESampler(seed=sampler_seed, n_startup_trials=arguments.startup_trials)
         # 两种 sampler 共享同一个持久化 study，无须访问 Optuna 的私有状态。
-        proposer = optuna.load_study(study_name=STUDY_NAME, storage=storage, sampler=sampler, pruner=study.pruner)
+        proposer = optuna.load_study(study_name=study.study_name, storage=storage, sampler=sampler, pruner=study.pruner)
         trial = proposer.ask()
         parameters = suggest_parameters(trial, space)
         if "sampling" not in trial.user_attrs:
@@ -749,7 +836,7 @@ def next_trial(study: Any, storage: Any, space: dict[str, Any], seed: int, argum
             proposer.tell(trial, state=optuna.trial.TrialState.PRUNED)
             continue
         return trial, parameters
-    raise RuntimeError("连续提议重复组合；搜索空间可能已经耗尽，请扩大空间并使用新输出目录。")
+    raise RuntimeError("连续提议重复组合；搜索空间可能已经耗尽，请扩大搜索空间。")
 
 
 def run_search(arguments: argparse.Namespace) -> int:
@@ -765,10 +852,10 @@ def run_search(arguments: argparse.Namespace) -> int:
     root = arguments.output_dir.resolve()
     validate_output_root(root, Path(config["output"]["artifact_dir"]).resolve())
     with search_lock(root):
-        ensure_manifest(root, identity)
         storage = optuna.storages.RDBStorage(url=f"sqlite:///{(root / DATABASE_FILE).as_posix()}", engine_kwargs={"connect_args": {"timeout": SQLITE_TIMEOUT}})
+        name = ensure_manifest(root, identity, storage)
         pruner = optuna.pruners.MedianPruner(n_startup_trials=arguments.startup_trials, n_warmup_steps=max(0, arguments.prune_after_pairs - 1))
-        study = optuna.create_study(study_name=STUDY_NAME, storage=storage, direction="minimize", load_if_exists=True, pruner=pruner)
+        study = optuna.create_study(study_name=name, storage=storage, direction="minimize", load_if_exists=True, pruner=pruner)
         recover_interrupted(study, arguments.space)
         if not study.get_trials(deepcopy=False):
             baseline = baseline_parameters(config, arguments.space)

@@ -560,3 +560,34 @@ def test_forward_requires_physical_features_and_rejects_old_discrete_state():
             plant_mask,
             plant_state=torch.tensor([[1, 0]], dtype=torch.long),
         )
+
+
+def test_shared_coefficient_depends_only_on_flow_and_angle():
+    """验证相同流速和角度跨样本共享系数，各株保留自己的基础阻力。"""
+    torch.manual_seed(MODERN_TEST_SEED)
+    model = _small_model(shared_coefficient=True)
+    _make_coefficients_nontrivial(model)
+    positions, single_drag, features, mask = _make_batch()
+
+    # 两个样本具有不同的排列、株数和单株力，但流速和旋转角度完全相同。
+    features[1] = features[0]
+    outputs = model(positions, single_drag, features, mask, return_attention=True)
+    shared = outputs["coefficient"][0, 0]
+    torch.testing.assert_close(outputs["coefficient"], shared * mask)
+    torch.testing.assert_close(outputs["plant_drag"], shared * single_drag)
+    torch.testing.assert_close(outputs["total_drag"], shared * single_drag.sum(dim=1))
+    assert outputs["attention"] == []
+
+    # 分别改变流速和角度，确认两个输入均可改变系数。
+    for column in (0, 1):
+        changed = features.clone()
+        if column == 0:
+            changed[1, 0] += 1
+        else:
+            changed[1, 1:] = features[1, 1:].flip(0)
+        varied = model(positions, single_drag, changed, mask)["coefficient"]
+        assert not torch.isclose(varied[0, 0], varied[1, 0])
+
+    # 总阻力监督应能反向更新全局编码器和系数头。
+    outputs["total_drag"].sum().backward()
+    assert all(param.grad is not None and param.grad.abs().sum() > 0 for param in model.parameters())

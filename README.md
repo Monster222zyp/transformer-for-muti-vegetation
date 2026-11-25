@@ -6,10 +6,9 @@
 
 ## 当前仓库状态摘要
 
-- 当前构型为 17 个；最新原始实验位于 `data/zyp/model1`～`model17`。
-- zyp 实验矩阵：17 个构型 × 24 个角度 × 3 档流速 × 2 轮，共 2448 次实验，每次各有一份 sensor 和 gather。
-- 最新处理结果已移动到 `datasets/multi_stiffness/`，使用 `[3.000,4.990)` s 和 15% 重复性筛选；处理方法见 [批次说明](文档/工作记录/zyp数据处理20261021/处理说明.md)。
-- 2026-10-22 核对时，根目录 `dataset.jsonl` 为 1197 条最新全角度记录，是 `model/configs/base.yaml` 当前读取的数据；最新六角子集为 `datasets/multi_stiffness/dataset_60deg.jsonl`，共 287 条。
+- 正式训练集为 `datasets/towing_291/dataset.jsonl`。17 种布局、六个方位角和三档速度构成 306 组工况，每组拖曳两次。按采集时钟取 `[2,6)` 秒，对应拖车启动后 `[1,5)` 秒。剔除 3 组记录过短和 12 组双轮阻力差异超过 15% 的工况，保留 291 组，三档速度分别为 90、99、102 组。
+- 根目录 `dataset.jsonl` 是同一文件的兼容副本。原训练集保存在 `datasets/archive_before_291_20261123/dataset.jsonl`，归档清单可用于核验原文件。
+- 原始记录位于 `data/zyp/model1` 至 `model17`。双轮筛选明细和逐轮处理摘要分别见 `datasets/towing_291/repeatability.csv` 和 `datasets/towing_291/audit/`。
 - `Experiment/output/dataset.jsonl` 是 332 条历史基线；`dataset_initial.jsonl` 当前不存在。历史 full17 重建默认写入 `Experiment/output/rebuilt_all/`。
 - `model/artifacts/` 保存各次训练产物，使用的数据和划分方式应以对应运行记录为准。
 
@@ -32,9 +31,7 @@ model/artifacts/                              checkpoint、预测、指标和图
 visualization/                               解释性绘图和结果切图
 ```
 
-上述是历史数据链。最新 zyp 批次通过 `Experiment/process_zyp_data.py` 直接读取原始 sensor/gather，
-输出 `datasets/zyp_20261021/dataset.jsonl` 与 `repeatability.csv`，处理参数和运动诊断另存工作记录。
-`gather` 用于匀速检查，不是模型输入。单独运行 `Experiment/rotate_force.py` 不属于主链；汇总脚本会在内部完成力坐标旋转。
+上图描述历史数据处理流程。当前批次从 `data/zyp/` 直接重建，采样窗口和材料刚度映射记载在 `datasets/towing_291/audit/处理摘要.json`。
 
 ## 常用命令
 
@@ -47,8 +44,8 @@ py -3.11 -m pip install -r model/requirements.txt
 # 安装实验滤波脚本额外需要、但当前 requirements.txt 尚未声明的 SciPy。
 py -3.11 -m pip install scipy
 
-# 处理最新 zyp 全 17 组双轮实验；已确认的短记录整对排除并标记高误差。
-& 'C:\Users\Mayn\miniconda3\envs\Transformer\python.exe' Experiment/process_zyp_data.py --short-sensor-policy drop-pair
+# 从原始文件复现论文数据，输出目录应为空。
+python Experiment/process_zyp_data.py --angle-step-degrees 60 --start-seconds 2 --end-seconds 6 --short-sensor-policy drop-pair --output-dir datasets/towing_291 --audit-dir datasets/towing_291/audit
 
 # 复现历史批次的滤波和汇总数据。
 py -3.11 Experiment/filter_sensor_data.py
@@ -56,12 +53,12 @@ py -3.11 Experiment/summarize_sensor_data.py
 
 # 先做小样本连通性检查，再开始正式交叉验证。
 py -3.11 -m model.train --mode overfit `
-  --data Experiment/output/dataset.jsonl `
-  --artifact-dir model/artifacts/smoke
+  --data datasets/towing_291/dataset.jsonl `
+  --artifact-dir model/artifacts/towing_291/smoke
 
 py -3.11 -m model.train --mode cv `
-  --data Experiment/output/dataset.jsonl `
-  --artifact-dir model/artifacts/run_001
+  --data datasets/towing_291/dataset.jsonl `
+  --artifact-dir model/artifacts/towing_291/transformer
 
 # 或先在 model/configs/base.yaml 设置 mode: predefined 和三份 JSONL 路径，
 # 再运行下列命令；完整配置示例见 model/README.md。

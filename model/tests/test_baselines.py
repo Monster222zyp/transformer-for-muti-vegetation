@@ -15,9 +15,10 @@ import yaml
 from Experiment.generator import ROTATION_MAPPING
 from model import evaluate_baseline, run_ablation, train_baseline
 from model.baselines import (
-    BASELINE_NAMES, encode_dataset, encode_sample, feature_schema, load_bundle,
-    metrics_for_rows, predict_rows, training_arrays,
+    BASELINE_NAMES, NearConstantSafeStandardScaler, create_regressor, encode_dataset,
+    encode_sample, feature_schema, load_bundle, metrics_for_rows, predict_rows, training_arrays,
 )
+from model.hydro.rigid_cylinder_baselines import RIGID_BASELINE_NAMES
 from model.hydro import data as data_module
 from model.hydro.data import HydroDataset, MirrorTrainingDataset
 from model.hydro.geometry import POINT_COUNT, ROW_LENGTHS, build_hex_coordinates
@@ -150,8 +151,15 @@ def test_four_baselines_train_restore_and_share_assignments(tmp_path: Path, prep
     config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
     assert train_baseline.main(["--config", str(config_path), "--estimator", estimator]) == 0
     summary = json.loads((output_dir / "cv_metrics.json").read_text(encoding="utf-8"))
-    assert summary["estimator"] == estimator and summary["final_retraining_performed"] is True
-    assert all(fold["augmented_train_sample_count"] == 2 * fold["train_sample_count"] for fold in summary["folds"])
+    is_rigid = estimator in RIGID_BASELINE_NAMES
+    assert summary["estimator"] == estimator
+    assert summary["final_retraining_performed"] is (not is_rigid)
+    assert summary["label_fitting_performed"] is (not is_rigid)
+    augmentation_factor = 1 if is_rigid else 2
+    assert all(fold["augmented_train_sample_count"] == augmentation_factor * fold["train_sample_count"] for fold in summary["folds"])
+    if is_rigid:
+        assert summary["final_parameter_snapshot_saved"] is True
+        assert (output_dir / "rigid_parameters.json").exists()
     _, splits = _prepare_cross_validation_splits(dataset, config)
     expected_manifest = tmp_path / "expected_assignments.csv"
     _write_fold_manifest(expected_manifest, dataset, splits, split_mode)
@@ -176,7 +184,7 @@ def test_four_baselines_train_restore_and_share_assignments(tmp_path: Path, prep
     if estimator in ("mlp", "svr"):
         np.testing.assert_allclose(fitted.transformer_.mean_, [train_y.mean()])
         fitted = fitted.regressor_
-    if estimator != "random_forest":
+    if estimator != "random_forest" and not is_rigid:
         np.testing.assert_allclose(fitted.named_steps["scaler"].mean_, train_x.mean(axis=0), atol=TEST_NUMERICAL_TOLERANCE)
     if estimator == "mlp":
         assert fitted.named_steps["regressor"].early_stopping is False
@@ -256,7 +264,7 @@ def test_ablation_runs_all_real_baselines_and_compares_artifacts(tmp_path: Path,
     arguments = ["--config", str(config_path), "--output-dir", str(root), "--python", sys.executable, "--quiet"]
     assert run_ablation.main(arguments) == 0
     plan = run_ablation.read_json(root / run_ablation.MANIFEST_NAME)
-    assert len(plan["cases"]) == 18
+    assert len(plan["cases"]) == 24
     manifest_bytes = {}
     for spec in plan["cases"]:
         artifacts = root / spec["case_id"] / run_ablation.ARTIFACTS_NAME
@@ -265,7 +273,7 @@ def test_ablation_runs_all_real_baselines_and_compares_artifacts(tmp_path: Path,
         assert actual == expected
         assert run_ablation.completed_metrics(root, plan, spec)
     rows = run_ablation.write_comparison(root, plan)
-    assert len(rows) == 18 and all(row["status"] == "completed" for row in rows)
+    assert len(rows) == 24 and all(row["status"] == "completed" for row in rows)
     assert {row["estimator"] for row in rows} == {"transformer", *BASELINE_NAMES}
     run_ablation.write_comparison_plots(root, rows)
     for metric, _ in run_ablation.COMPARISON_METRICS:
@@ -289,3 +297,58 @@ def test_ablation_runs_all_real_baselines_and_compares_artifacts(tmp_path: Path,
     broken = root / rf_spec["case_id"] / "artifacts" / "final_model.joblib"
     broken.write_bytes(b"broken joblib")
     assert not run_ablation.completed_metrics(root, plan, rf_spec)
+
+
+def test_ridge_does_not_explode_on_float32_reference_stiffness_column():
+    """复现中心格点在训练集仅含 float32 参考刚度、测试集出现其他刚度时的 Ridge 爆炸场景。"""
+
+    config = load_config(None)
+    config["model"]["stiffness_reference_nm2"] = TEST_EI_REFERENCE
+    schema = feature_schema(config)
+    coords = np.asarray(build_hex_coordinates(), dtype=np.float32)
+
+    def make_sample(slots: list[int], stiffness_values: list[float], speed: float) -> dict[str, object]:
+        return {
+            "schema_version": 3,
+            "angle": 0.0,
+            "flow_speed": speed,
+            "positions": coords[slots],
+            "plant_angles": np.zeros(len(slots), dtype=np.float32),
+            "plant_stiffness": np.asarray(stiffness_values, dtype=np.float32),
+            "plant_mask": np.ones(len(slots), dtype=bool),
+        }
+
+    # 1. 验证 float32 参考刚度编码后的 log_relative_ei 严格为 0.0，无 -2.85e-8 残差。
+    center_slot = 18
+    ref_sample = make_sample([0, center_slot], [TEST_EI_REFERENCE * 3.0, TEST_EI_REFERENCE], 0.3)
+    encoded_ref = encode_sample(ref_sample, schema)
+    assert encoded_ref[center_slot * 6 + 5] == 0.0
+
+    # 2. 构造训练集：中心格点只出现参考刚度（与空中心样本混合）；测试集出现不同刚度。
+    train_samples = [
+        (make_sample([0], [TEST_EI_REFERENCE * 0.2], speed), 1.0 * speed * 10)
+        for speed in (0.2, 0.3, 0.4)
+    ] + [
+        (make_sample([0, center_slot], [TEST_EI_REFERENCE * 3.0, TEST_EI_REFERENCE], speed), 2.5 * speed * 10)
+        for speed in (0.2, 0.3, 0.4)
+    ]
+    train_x = np.stack([encode_sample(sample, schema) for sample, _ in train_samples])
+    train_y = np.asarray([target for _, target in train_samples], dtype=np.float64)
+    test_x = encode_sample(make_sample([0, center_slot], [TEST_EI_REFERENCE * 3.0, TEST_EI_REFERENCE * 3.5], 0.4), schema)[None, :]
+
+    regressor = create_regressor("ridge", config, seed=TEST_SEED)
+    regressor.fit(train_x, train_y)
+    prediction = float(regressor.predict(test_x)[0])
+    assert np.isfinite(prediction)
+    assert 0.0 < prediction < 50.0
+    assert regressor.named_steps["scaler"].scale_[center_slot * 6 + 5] == 1.0
+
+    # 3. 即使人为注入 1e-8 量级的浮点噪声列，NearConstantSafeStandardScaler 也应将其 scale_ 置为 1.0。
+    noisy_train = train_x.copy()
+    noisy_train[3:, center_slot * 6 + 5] = -2.85e-8
+    scaler = NearConstantSafeStandardScaler().fit(noisy_train)
+    assert scaler.scale_[center_slot * 6 + 5] == 1.0
+    noisy_ridge = create_regressor("ridge", config, seed=TEST_SEED).fit(noisy_train, train_y)
+    noisy_pred = float(noisy_ridge.predict(test_x)[0])
+    assert np.isfinite(noisy_pred)
+    assert 0.0 < noisy_pred < 50.0

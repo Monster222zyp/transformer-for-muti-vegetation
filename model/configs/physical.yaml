@@ -7,11 +7,11 @@ backend: seagrass_drag_v0.1.0
 
 geometry:
   cylinder_diameter_m: 0.015   # 圆柱支撑直径 D，m。
-  cylinder_height_m: 0.23     # 圆柱支撑高度 H，m。
-  blade_length_m: 0.08        # 单片叶片长度 L，m。
+  cylinder_height_m: 0.17     # 实测浸水长度 H，m；用于圆柱受力，区别于原记录实体总高0.23m。
+  blade_length_m: 0.05       # 单片叶片长度 L，m。
   blade_thickness_m: 0.002    # 单片厚度 t，m；对 EI 有三次方影响。
-  blade_height_m: 0.02       # 单片宽度/高度 h，m；不是整株覆盖高度。
-  blades_per_column: 5       # 每列片数；三列共 15 片，求解器内部已汇总。
+  blade_height_m: 0.025       # 单片宽度/高度 h，m；不是整株覆盖高度。
+  blades_per_column: 3       # 每列片数；三列共 9 片，求解器内部已汇总。
 
 material:
   stiffness_unit: N*m^2  # stiffness=EI，N·m²；适配层按 I=h*t³/12、E=EI/I 恢复 E。

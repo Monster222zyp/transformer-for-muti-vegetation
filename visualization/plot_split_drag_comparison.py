@@ -35,9 +35,10 @@ if str(REPOSITORY_ROOT) not in sys.path:
 
 # 所有可配置参数的默认值均集中写在代码开头。直接运行脚本时会使用这些值，
 # 同时也可以通过对应的命令行参数临时覆盖，而不需要修改代码。
-DEFAULT_INPUT_PATH = REPOSITORY_ROOT / "artifacts" / "fold_0" / "test_predictions.csv"
+DEFAULT_CASE_DIR = REPOSITORY_ROOT.parent / "ablation_291" / "sample__rope_on__relative_value_on"
+DEFAULT_INPUT_PATH = DEFAULT_CASE_DIR / "artifacts" / "fold_0" / "test_predictions.csv"
 DEFAULT_CUTS = (0.3, 0.6)
-DEFAULT_OUTPUT_DIR = REPOSITORY_ROOT / "visualization" 
+DEFAULT_OUTPUT_DIR = None  # 随选定的预测 CSV 保存，避免把不同批次的同名切图写在一起。
 DEFAULT_TITLE = "Fold 0 test drag comparison"
 DEFAULT_DPI = 180
 

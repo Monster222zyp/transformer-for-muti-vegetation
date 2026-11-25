@@ -12,7 +12,7 @@ from typing import Any
 
 import torch
 
-from ..models.model import MODERN_COMPONENT_DEFAULTS
+from ..models.model import DEFAULT_SHARED_COEFFICIENT, MODERN_COMPONENT_DEFAULTS
 
 
 # version 6 使用逐株角度/EI 编码器，并以流速及角度 sin/cos 作全局条件。
@@ -29,7 +29,7 @@ LEGACY_DIRECTIONAL_ATTENTION_DEFAULTS = {
     "directional_tolerance": 1.0e-6,
 }
 # 旧 v6 checkpoint 的输出头始终预测系数；不能被静默解释为直接预测 N 单位的力。
-LEGACY_PREDICTION_DEFAULTS = {"predict_coefficient": True}
+LEGACY_PREDICTION_DEFAULTS = {"predict_coefficient": True, "shared_coefficient": DEFAULT_SHARED_COEFFICIENT}
 
 
 def resolved_model_config(model: torch.nn.Module) -> dict[str, Any] | None:

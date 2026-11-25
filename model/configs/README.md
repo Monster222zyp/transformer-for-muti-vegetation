@@ -19,6 +19,12 @@ data:
 
 这里的“硬度”是实测弯曲刚度 `EI`，单位 N·m²。`E` 是杨氏模量，表示材料抵抗弹性变形的能力，单位 Pa；`I` 是截面二次矩，表示截面形状对弯曲的影响，单位 m⁴。EI 是两者的乘积，既不是无量纲的相对倍数，也不是直接填写 E。每株的 EI 来自 JSONL 的 `plants[].stiffness`。
 
+## 流速与旋转角度共享系数实验
+
+设置 `model.predict_coefficient: true` 和 `model.shared_coefficient: true` 可单独训练此工况。模型读取标准化流速和旋转角度的正弦、余弦，为每个样本预测一个正系数 `c`。同一模型中，只要流速和旋转角度相同，株数、位置、刚度的变化都不会改变该系数。第 i 株的预测阻力等于 `c × 第 i 株的传统单株阻力`，训练时将各株预测阻力相加，与实测总阻力比较。
+
+批量运行时，默认组与 `modern` 组均包含 `sample__shared_coefficient` 和 `plant_count__shared_coefficient`，分别用于按样本随机划分与按株数分组的比较。已有批次可通过 `--output-dir` 指定新的输出目录保存本次结果。
+
 ## base.yaml 中的输入与网络参数
 
 ### Transformer 新组件
@@ -41,9 +47,9 @@ python -m model.run_ablation --suite modern --dry-run
 python -m model.run_ablation --suite modern
 ```
 
-`modern` 实验组沿用 `sample` 和 `plant_count` 两种划分。它先运行原有的 18 个工况，再追加两种划分各七种新组件组合，共 32 个工况。三个新组件全关闭的原模型与原有工况重合，只运行一次。同一划分下所有算法和组件组合共享训练、验证和测试索引。
+`modern` 实验组沿用 `sample` 和 `plant_count` 两种划分。它先运行默认组的 26 个工况，再追加两种划分各七种新组件组合，共 40 个工况。三个新组件全关闭的原模型与原有工况重合，只运行一次。同一划分下所有算法和组件组合共享训练、验证和测试索引。
 
-默认输出到仓库同级的 `ablation_modern_with_baselines`，可用 `--output-dir` 指定其他目录。此目录用于新的 32 工况计划；旧版 `model/plant_count` 计划保存在原目录中。默认五折交叉验证加一次全量重训，共执行 192 次模型训练。
+默认输出到仓库同级的 `ablation_291_modern`，可用 `--output-dir` 指定其他目录。此目录用于新的 40 工况计划；旧版 `model/plant_count` 计划保存在原目录中。默认五折交叉验证加一次全量重训，每个工况均生成各折与全量结果。
 
 `artifacts` 中按指标生成 `comparison_MAPE_D.png`、`comparison_RMSE_D.png`、`comparison_MAE_D.png`、`comparison_sMAPE_D.png` 和 `comparison_R2.png`。每张图左侧是 sample，右侧是 plant_count，同一行对应同一配置。两侧共享刻度；R² 出现负值时使用统一的较低中轴基准，刻度和柱端都标注实际值。尚未完成或无定义的指标以空缺显示。
 
@@ -81,7 +87,7 @@ MLP 的 `max_iter` 是训练迭代预算上限，同时受 `training.max_epochs`
 
 `Linear` 是可学习的线性变换，`SiLU` 是非线性激活函数，组合起来构成 MLP，也就是一个小型全连接神经网络。以 `EI_ref=1.0 N·m²` 为例，EI 为 `0.5/1/2 N·m²` 时，第三项分别是 `log(0.5)`、`0`、`log(2)`；除以 EI_ref 后，log 的输入没有单位。
 
-数据加载阶段的全局输入是 `[真实 U, sin(A), cos(A)]`，其中 U 的单位是 m/s，A 是共同转盘角。训练时仅使用训练集的 U 均值和标准差进行标准化，两个角特征不参与标准化。评估直接恢复 checkpoint 中的统计。全局向量经现有 `GlobalEncoder` 编码后，送入每层 `ConditionalLayerNorm`；后者根据流速和共同角度调整该层的归一化参数。`global_input_dim` 必须为 3，不能再沿用旧配置的 1。
+数据始终提供三个全局输入：流速 U（m/s）、共同转盘角 A 的正弦与余弦。只有 U 用训练集统计量标准化。模型内部的 `global_input_dim` 可选 3、5、7；选择 5 时补入二倍角的正弦余弦，选择 7 时再补入三倍角，两者都不引入额外观测量。默认 3 保持旧模型行为。
 
 ## 默认力与转盘角
 
@@ -103,7 +109,7 @@ version 3 使用逐株 EI，`material.stiffness_unit: N*m^2` 声明其单位，�
 
 | 配置组 | 内容 | 单位与解释 |
 |---|---|---|
-| `geometry` | 圆柱直径与高度、叶片长度与厚度与宽度/高度、每列片数 | 长度均为 m；`blade_height_m` 是单片 h，不是整株叶片区高度 |
+| `geometry` | 圆柱直径与浸水长度、叶片长度与厚度与宽度/高度、每列片数 | 长度均为 m；`cylinder_height_m=0.17` 表示实测浸水长度，不是原记录0.23 m实体总高；`blade_height_m` 是单片 h，不是整株叶片区高度 |
 | `material` | `stiffness_unit` | 固定为 `N*m^2`；每株实际 EI 在 JSONL 中填写 |
 | `fluid` | `water_density_kg_m3` | 水密度，kg/m³；真实流速从每条 JSONL 读取 |
 | `drag` | 叶片与圆柱阻力系数 | 无量纲，是物理受力公式的输入，不是网络输出的逐株系数 |
@@ -117,6 +123,10 @@ E = EI / I              # EI 为 N·m²，因此 E 为 N/m²，也就是 Pa
 ```
 
 适配器用每株 EI 换算 E，交给原求解器；神经网络和物理默认力使用同一份 EI。不会把 stiffness 当作旧 E 的倍数，也不会为 EI=1 自动套用旧材料模量。正式训练应核对实际几何和实测 EI。
+
+2026-11-17实测更新：圆柱受力使用浸水长度0.17 m；刚性baseline的相邻网格中心距为0.075 m、`grid_spacing_status=measured`。后者在 `base.yaml → baselines.rigid_cylinders` 配置，数据坐标仍保持单位格距，不改写JSONL。单片叶片宽度、叶片覆盖高度和叶片之间的间距不能按这两个测量值替换。
+
+当前单株模型：叶片长 0.05 m、厚 0.002 m、宽 0.025 m，三列各 3 片（全株 9 片）。叶片参数以 `model/configs/physical.yaml` 为准；仅计算柱体阻力的基线不使用这些叶片参数。
 
 `max_iterations: 3000` 保持原柔性模式；`0` 是原脚本的刚性参考分支，同时跳过柔性求解和遮蔽。软材料时，原程序可能将非零迭代上限提高到至少 3000，并将容差收紧到最多 1e-6 m。原 MATLAB 兼容接口的 H_soft/b 不影响默认力，不要求在 YAML 中填写。
 

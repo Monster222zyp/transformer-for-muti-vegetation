@@ -36,7 +36,7 @@ python -m model.tune --refresh-pareto
 python -m model.tune --max-epochs 500 --patience 100
 ```
 
-已有目录的预算必须保持一致；换预算、数据、模型代码、划分或搜索空间时，使用新目录。
+已有目录的预算必须保持一致；换预算、数据、模型训练代码或划分时，使用新目录。扩大已有参数范围可以在原目录继续。
 模型采用的 cosine 学习率计划依赖最大 epoch，短预算得到的排名可能与长预算不同。
 
 ## 优化目标和评估口径
@@ -126,8 +126,7 @@ python -m model.tune --random-fraction 1
 ```
 
 探索比例可以在恢复时调整，已有结果继续生效。它是每次提议的概率，短期组数比例可能波动。
-改变探索比例不等于扩大参数上下界；扩大范围需要编辑独立的 `model/configs/tuning.yaml`，
-并选择新的 `--output-dir`，保证同一搜索中的参数分布和可比性保持一致。
+要扩大参数范围，请编辑 `model/configs/tuning.yaml` 后运行原命令。脚本会在同一数据库中新建 study，继承旧试验的编号、参数、分数和恢复进度。历史 trial 可供 TPE 选参，已完成的折可继续复用。
 
 搜索空间支持三种描述；参数路径以 `model.` 或 `training.` 开头：
 
@@ -215,3 +214,12 @@ CSV 原列继续保留；`sample_mape`/`plant_count_mape` 属于最佳种子的�
 `completed_pairs` 是各训练种子都完成的共同折对进度，`training_seconds` 合计所有种子。
 新增 `best_seed`、`completed_seeds`、`training_seeds_json`、`seed_results_json` 四列。
 各 trial JSON 的 `details.seed_results` 同时提供所有种子的完整与阶段分数。
+# 力矩 R² 持续搜索
+
+在项目根目录执行 `python -m model.tune_moment`。默认先尝试 base.yaml，再由 Optuna 根据验证集决定系数 R²（越大越好，允许负值）持续选参。按 Ctrl+C 停止，用相同命令恢复已完成的尝试；中断的尝试不计分。短流程测试：`python -m model.tune_moment --epochs 1 --folds 2 --max-trials 1 --output-dir output/moment_smoke`。
+
+global_input_dim 固定为 3（即使输入 YAML 指定其他值），不进入 Optuna 参数表；其余 model 字段参与搜索；只有 soft 方向模式才搜索惩罚强度和函数，关闭相对值时不搜索其条件开关。联合搜索 training 中的镜像增强、批大小、学习率、权重衰减、梯度裁剪、相对损失分母分位数、训练轮数上限和早停耐心。--epochs 是各候选的硬上限；早停耐心超过候选轮数时等价于不提前停止。训练器目前只支持一种总阻力损失和分母策略，设备、进程数、日志与存档频率固定。默认首次固定留出约 20% 样本，不参与调参。其余样本内部交叉验证，每折训练子集再分出阻力早停集；最终把内部各折的力矩预测拼起来计算一次 R²，不平均各折 R²。
+
+按网格中心、格距 0.075 m 计算：逐株预测阻力按比例分配实测 FX_0，取 −ΣyFx，与原始 TZ 比较。单位暂按 N·m，符号默认不翻转；可凭独立标定固定 `--tz-scale` 与 `--tz-sign`，不可根据搜索分数挑符号。此指标不是完全脱离实测总力的预测，也不含横向力贡献。用于选参的 TZ 不再是独立物理验证；请保留 manifest.json 中的 holdout_ids 供最终单次验证，不要直接用全量数据重训后再评这些点。
+
+输出目录默认为 output/moment_r2_joint_search_3d：study.sqlite3 保存每次尝试，best.json 与 best_config.yaml 保存当前最优分数以及对应的模型与训练配置，不保存训练权重；历史数据或几何、标定和预算变化时请换目录。这里只实现按样本留出，不代表未见植株构型泛化。

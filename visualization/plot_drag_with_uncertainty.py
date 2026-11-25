@@ -22,11 +22,12 @@ from PIL import Image
 # 路径及全部命令行参数的默认值集中在这里，避免依赖启动时的工作目录。
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-RESULT_DIR = REPO_ROOT.parent / "multiR_60deg_sample"
+RESULT_DIR = REPO_ROOT.parent / "ablation_291" / "sample__rope_on__relative_value_on" / "artifacts"
 DEFAULT_PREDICTIONS = RESULT_DIR / "cv_predictions.csv"
-DEFAULT_REPEATS = REPO_ROOT / "datasets" / "multi_stiffness" / "repeatability.csv"
-DEFAULT_OUTPUT_STEM = RESULT_DIR / "cv_drag_comparison_with_uncertainty"
-DEFAULT_AUDIT_DIR = REPO_ROOT / "文档" / "工作记录" / "60度误差棒绘图20261021"
+DEFAULT_REPEATS = REPO_ROOT / "datasets" / "towing_291" / "repeatability.csv"
+DEFAULT_OUTPUT_NAME = "cv_drag_comparison_with_uncertainty"
+DEFAULT_OUTPUT_STEM = None  # 省略时，将图写入本次实际选择的预测 CSV 所在目录。
+DEFAULT_AUDIT_DIR = None  # 省略时，预览和摘要随图保存到同名的独立子目录。
 DEFAULT_FONT_PATH = Path("C:/Windows/Fonts/msyh.ttc")
 DEFAULT_DPI = 600
 DEFAULT_WIDTH_INCHES = 18.0
@@ -35,7 +36,7 @@ DEFAULT_MARKER_SIZE = 0.45  # 样本点直径，单位 pt；同时取消点的�
 DEFAULT_LINE_WIDTH = 0.50  # 减细连线，避免覆盖短误差棒。
 DEFAULT_ERROR_LINE_WIDTH = 0.90  # 误差棒比连线更粗，使重复性范围优先显示。
 DEFAULT_CAP_SIZE = 1.5  # 误差棒横帽的半宽，单位 pt。
-DEFAULT_EXPECTED_SAMPLES = 287
+DEFAULT_EXPECTED_SAMPLES = None  # 默认用重复性 CSV 中全部合格的六角工况校验完整性。
 DEFAULT_OVERWRITE = False
 
 # 数学定义、数值核对容差和绘图外观固定参数也集中声明，便于复现。
@@ -56,9 +57,9 @@ NOTE_SIZE = 9
 TITLE = "交叉验证测试样本阻力对比"
 X_LABEL = "排序后的样本序号"
 Y_LABEL = "阻力（N）"
-NOTE = "实验误差棒：均值 ± 1 个样本标准差（SD），每个工况 n=2；样本按单株阻力叠加基线升序排列。"
+NOTE = "误差棒表示两轮实验均值 ± 1 个样本标准差（SD）。样本按{sort_key}升序排列。"
 DETAIL_TITLE = "实验与预测细节：均值 ± 1 SD（n=2）"
-DETAIL_NOTE = "与全图使用相同的 287 个样本、排序和误差棒；本图单独显示实验与预测，以便看清实验 SD。"
+DETAIL_NOTE = "细节图按全图顺序展示全部 {count} 个工况的实验均值、样本标准差和模型预测。"
 
 # 使用无窗口绘图后端，避免批处理过程中弹出绘图窗口。
 matplotlib.use("Agg")
@@ -69,6 +70,7 @@ from matplotlib import pyplot as plt
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from model.training.visualization import sort_drag_predictions, uses_physics_baseline
+from Experiment.summarize_sensor_data import build_sample_id
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -88,15 +90,16 @@ def condition_key(model: object, angle: object, speed: object) -> tuple[int, int
     return int(values[0]), int(values[1]), float(values[2])
 
 
-def prepare_rows(predictions_path: Path, repeats_path: Path, expected_samples: int) -> list[dict[str, object]]:
+def prepare_rows(predictions_path: Path, repeats_path: Path,
+                 expected_samples: int | None = DEFAULT_EXPECTED_SAMPLES) -> list[dict[str, object]]:
     """匹配两份输入并返回原图顺序的数据。
 
     predictions_path 是合并各折测试集的预测 CSV；repeats_path 含两轮 FX_0；
-    expected_samples 用于阻止遗漏样本。每条返回记录含原预测字段和实验均值、SD。
+    expected_samples 是可选的额外数量检查。每条返回记录含原预测字段和实验均值、SD。
     """
     predictions = read_csv(predictions_path)
     repeats = read_csv(repeats_path)
-    if len(predictions) != expected_samples:
+    if expected_samples is not None and len(predictions) != expected_samples:
         raise ValueError(f"预期 {expected_samples} 个预测样本，实际 {len(predictions)} 个。")
     if len({row["sample_id"] for row in predictions}) != len(predictions):
         raise ValueError("预测 CSV 存在重复 sample_id，不能把重复预测当成独立实验。")
@@ -116,6 +119,9 @@ def prepare_rows(predictions_path: Path, repeats_path: Path, expected_samples: i
         if key[1] % ANGLE_STEP_DEGREES or key in seen_conditions:
             raise ValueError(f"预测含非 60° 整数倍或重复工况：{key}")
         seen_conditions.add(key)
+        # 重复性表用工况三元组标识样本。复用数据生成器的编号规则，核对预测所写的 ID。
+        if prediction["sample_id"] != build_sample_id(*key):
+            raise ValueError(f"预测的 sample_id 与工况不符：{prediction['sample_id']}，工况 {key}")
         if key not in repeated_by_key:
             raise ValueError(f"预测样本找不到对应的两轮实验：{prediction['sample_id']}")
         repeat = repeated_by_key[key]
@@ -148,7 +154,8 @@ def prepare_rows(predictions_path: Path, repeats_path: Path, expected_samples: i
     eligible = {key for key, row in repeated_by_key.items() if key[1] % ANGLE_STEP_DEGREES == 0
                 and row["retained"].lower() == "true" and row["comparison_status"] == "compared"}
     if eligible != seen_conditions:
-        raise ValueError("预测工况与全部合格六角实验不一致，不能声明已绘制全部样本。")
+        raise ValueError(f"预测与重复性表的合格六角工况不一致，缺少 {len(eligible - seen_conditions)} 个，"
+                         f"多出 {len(seen_conditions - eligible)} 个。")
     return sort_drag_predictions(combined)
 
 
@@ -198,8 +205,7 @@ def draw_plot(rows: list[dict[str, object]], arguments: argparse.Namespace, png:
             axis.grid(True, linestyle="--", linewidth=0.5, alpha=0.35)
             axis.margins(x=0.045, y=0.07)
             if detail:
-                # 完整基线最高约 33 N，会压缩 SD 的视觉高度；细节图单独展示两条测量/预测曲线。
-                # 仅改变显示范围，仍绘制全部样本，且不放大或缩放任何 SD 数值。
+                # 根据本批次的实验上界和预测最大值设定纵轴，使细节图能展示各样本的实际 SD。
                 axis.set_ylim(0.0, float(max(np.max(mean + sd), np.max(predicted))) * DETAIL_Y_HEADROOM)
 
             # 手动指定图例次序，以实验、预测、基线的顺序与原图对应。
@@ -210,7 +216,9 @@ def draw_plot(rows: list[dict[str, object]], arguments: argparse.Namespace, png:
             axis.legend([legend_by_label[label] for label in legend_order], legend_order,
                         loc="upper left", framealpha=0.95, markerscale=1.8)
             figure.subplots_adjust(left=0.055, right=0.99, top=0.90, bottom=0.17)
-            figure.text(0.055, 0.045, DETAIL_NOTE if detail else NOTE, fontsize=NOTE_SIZE, color="#444444")
+            sort_key = "单株阻力叠加基线" if use_baseline else "实测阻力"
+            note = DETAIL_NOTE.format(count=len(rows)) if detail else NOTE.format(sort_key=sort_key)
+            figure.text(0.055, 0.045, note, fontsize=NOTE_SIZE, color="#444444")
 
             # 每个样本应有一条竖向误差棒，避免漏画或只绘制部分样本。
             error_bar_count = len(bars.lines[2][0].get_segments())
@@ -242,13 +250,22 @@ def main() -> None:
     parser.add_argument("--line-width", type=float, default=DEFAULT_LINE_WIDTH, help="折线宽度，pt")
     parser.add_argument("--error-line-width", type=float, default=DEFAULT_ERROR_LINE_WIDTH, help="误差棒线宽，pt")
     parser.add_argument("--cap-size", type=float, default=DEFAULT_CAP_SIZE, help="误差棒横帽半宽，pt")
-    parser.add_argument("--expected-samples", type=int, default=DEFAULT_EXPECTED_SAMPLES, help="预期样本总数，发现遗漏时中止")
+    parser.add_argument("--expected-samples", type=int, default=DEFAULT_EXPECTED_SAMPLES,
+                        help="额外指定预期样本总数，默认由重复性表的全部合格六角工况决定")
     parser.add_argument("--overwrite", action="store_true", default=DEFAULT_OVERWRITE, help="允许替换本脚本生成的图和绘图数据")
     arguments = parser.parse_args()
     sizes = (arguments.dpi, arguments.width, arguments.height, arguments.marker_size,
-             arguments.line_width, arguments.error_line_width, arguments.cap_size, arguments.expected_samples)
+             arguments.line_width, arguments.error_line_width, arguments.cap_size)
     if any(not np.isfinite(value) or value <= 0 for value in sizes):
-        raise ValueError("分辨率、图形尺寸、线宽、点大小及预期样本数必须为正有限数。")
+        raise ValueError("分辨率、图形尺寸、线宽和点大小必须为正有限数。")
+    if arguments.expected_samples is not None and arguments.expected_samples <= 0:
+        raise ValueError("指定的预期样本数必须是正整数。")
+
+    # 显式传入另一批预测时，默认输出和复现摘要跟随本次输入所在目录。
+    if arguments.output_stem is None:
+        arguments.output_stem = arguments.predictions.parent / DEFAULT_OUTPUT_NAME
+    if arguments.audit_dir is None:
+        arguments.audit_dir = arguments.output_stem.with_name(arguments.output_stem.name + "_audit")
 
     # 所有输出先统一检查，避免已经写完第一张图才发现另一产物会覆盖已有文件。
     png = arguments.output_stem.with_suffix(".png")

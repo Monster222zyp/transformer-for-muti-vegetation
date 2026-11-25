@@ -30,6 +30,9 @@ FORCE_ABSOLUTE_TOLERANCE = 1.0e-8
 DISPLACEMENT_RELATIVE_TOLERANCE = 1.0e-6
 DISPLACEMENT_ABSOLUTE_TOLERANCE = 1.0e-9
 TEST_FLOW_SPEED = 0.2  # m/s。
+MATLAB_REFERENCE_CYLINDER_HEIGHT_M = 0.23  # 独立历史参考的浸水长度，不随新实测参数改变。
+MEASURED_CYLINDER_IMMERSED_LENGTH_M = 0.17  # 当前实验实测浸水长度。
+TEST_STIFFNESS_NM2 = 8.0e-7  # 当前version3接口所需的逐株弯曲刚度EI，单位N·m²。
 TEST_OCCUPIED_INDICES = (0, 18)  # 用非中心点检验旋转，并用中心点检验动态 mask。
 MATLAB_CASES = json.loads(REFERENCE_PATH.read_text(encoding="utf-8"))["cases"]
 
@@ -68,9 +71,30 @@ def _payload(*, rigid: bool = False) -> dict:
     payload["version"] = 2
     payload["material"] = {"young_modulus_pa": 1.25e7}
     payload["geometry"]["cylinder_diameter_m"] = 0.025
+    payload["geometry"]["cylinder_height_m"] = MATLAB_REFERENCE_CYLINDER_HEIGHT_M
+    # 独立 MATLAB 参考使用当时的叶片尺寸和片数，不从现行实验配置继承。
+    payload["geometry"].update(blade_length_m=0.08, blade_height_m=0.02, blades_per_column=5)
     if rigid:
         payload["solver"]["max_iterations"] = 0
     return payload
+
+
+def test_measured_immersed_length_changes_only_cylinder_force() -> None:
+    """实测长度更新必须进入单株求解器；叶片相同，力差应恰为圆柱面积变化的贡献。"""
+    current = load_physical_config().to_dict()
+    assert current["geometry"]["cylinder_height_m"] == MEASURED_CYLINDER_IMMERSED_LENGTH_M
+    historical = deepcopy(current)
+    historical["geometry"]["cylinder_height_m"] = MATLAB_REFERENCE_CYLINDER_HEIGHT_M
+    # 刚性分支避免迭代误差，三列叶片完全相同，只比较两种浸水长度。
+    current["solver"]["max_iterations"] = 0
+    historical["solver"]["max_iterations"] = 0
+    geometry, fluid, drag = current["geometry"], current["fluid"], current["drag"]
+    expected_difference = (0.5 * fluid["water_density_kg_m3"] * TEST_FLOW_SPEED**2
+                           * drag["cylinder_drag_coefficient"] * geometry["cylinder_diameter_m"]
+                           * (MATLAB_REFERENCE_CYLINDER_HEIGHT_M - MEASURED_CYLINDER_IMMERSED_LENGTH_M))
+    measured_force = load_physical_config(current).single_drag_for_angle(0, TEST_FLOW_SPEED, TEST_STIFFNESS_NM2)
+    old_force = load_physical_config(historical).single_drag_for_angle(0, TEST_FLOW_SPEED, TEST_STIFFNESS_NM2)
+    assert old_force - measured_force == pytest.approx(expected_difference, abs=FORCE_ABSOLUTE_TOLERANCE)
 
 
 def test_configured_force_is_matlab_total_not_multiplied_again() -> None:
@@ -234,7 +258,9 @@ def test_mirror_recomputes_force_from_original_dataset_config(tmp_path: Path) ->
     assert mirrored["angle"] == 345
     assert mirrored["target_drag"] == dataset[0]["target_drag"]
     torch.testing.assert_close(mirrored["single_drag"], torch.full_like(mirrored["single_drag"], expected))
-    assert mirrored["single_drag"][0] != dataset[0]["single_drag"][0]
+    # 镜像力可能恰好等于原力：用过期缓存验证确实重算，不依赖特定叶片几何打破对称。
+    dataset.samples[0]["single_drag"].zero_()
+    torch.testing.assert_close(augmented[1]["single_drag"], mirrored["single_drag"])
 
 
 def test_v2_training_and_checkpoint_evaluation_use_calculated_physics(
@@ -278,6 +304,8 @@ def test_v2_training_and_checkpoint_evaluation_use_calculated_physics(
     assert load_physical_config(payload).to_dict() == load_physical_config().to_dict()
 
     # 复评不传物理 YAML：由 checkpoint 恢复参数并自动选择原测试 JSONL。
+    # 排除维护者为日常评估设置的本机数据路径，只验证checkpoint自身的恢复行为。
+    monkeypatch.setattr(evaluate_module, "DEFAULT_DATA_PATH", None)
     evaluation_dir = output_dir / "evaluation"
     monkeypatch.setattr(sys, "argv", ["model.evaluate", "--checkpoint", str(checkpoint_path),
                                       "--output-dir", str(evaluation_dir), "--device", "cpu"])

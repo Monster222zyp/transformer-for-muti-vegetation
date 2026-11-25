@@ -162,6 +162,59 @@ def test_batch_filters_averages_preserves_materials_and_loads(tmp_path: Path) ->
     assert float(unavailable[0]["difference_ratio_percent"]) == processing.DEFAULT_INCOMPLETE_ERROR_PERCENT
     assert "非实测差率" in unavailable[0]["exclusion_reason"]
     assert unavailable[0]["retained"] == "False"
+
+    # 六方向模式只要求六个实测方向完整，15° 的短记录或缺文件都不应进入本批。
+    (root / "model1" / "gather_3_round1_ang15.csv").unlink()
+    arguments.angle_step_degrees = processing.SIX_DIRECTION_STEP_DEGREES
+    arguments.short_sensor_policy = processing.DEFAULT_SHORT_SENSOR_POLICY
+    arguments.output_dir, arguments.audit_dir = tmp_path / "six_output", tmp_path / "six_audit"
+    six_manifest = processing.process_batch(arguments)
+    six_records = [json.loads(line) for line in
+                   (arguments.output_dir / processing.DATASET_FILENAME).read_text(encoding="utf-8").splitlines()]
+    expected_angles = range(0, processing.ANGLE_CYCLE_DEGREES, processing.SIX_DIRECTION_STEP_DEGREES)
+    assert {record["angle"] for record in six_records} == set(expected_angles)
+    assert six_manifest["selected_angles_deg"] == list(expected_angles)
+    assert six_manifest["repeatability_pair_count"] == len(expected_angles) * len(processing.SENSOR_IDS)
+    assert six_manifest["retained_pair_count"] == len(six_records) == six_manifest["repeatability_pair_count"] - 1
+
+    # 0° 属于两种模式；移除其配对文件后两种完整性检查都必须拒绝原始矩阵。
     (root / "model1" / "gather_2_round1_ang0.csv").unlink()
-    with pytest.raises(ValueError, match="缺少"):
-        processing.discover_sources(root, (1,))
+    for step in processing.ANGLE_STEP_CHOICES:
+        with pytest.raises(ValueError, match="缺少"):
+            processing.discover_sources(root, (1,), step)
+
+
+def test_min_sensor_rows_excludes_short_raw_pairs(tmp_path: Path) -> None:
+    """原始记录虽能覆盖窗口但总行数低于 --min-sensor-rows 时，error 中止、drop-pair 整对剔除。"""
+    root, layout_csv, config = _write_batch(tmp_path)
+    # 截短一份 sensor 至 220 行（仍覆盖 [0.05, 0.20)s = [50, 200)，但低于 min_sensor_rows=230）。
+    truncated = root / "model1" / "sensor_3_round2_ang60.csv"
+    truncated.write_text("\n".join(truncated.read_text(encoding="utf-8").splitlines()[:220]) + "\n", encoding="utf-8")
+    base_args = [
+        "--input-root", str(root), "--layout-csv", str(layout_csv), "--config", str(config),
+        "--angle-step-degrees", "60", "--start-seconds", str(TEST_START), "--end-seconds", str(TEST_END),
+        "--min-sensor-rows", "230",
+    ]
+    error_args = processing.build_parser().parse_args([
+        *base_args, "--output-dir", str(tmp_path / "err_out"), "--audit-dir", str(tmp_path / "err_aud"),
+    ])
+    with pytest.raises(ValueError, match="低于最小完整记录阈值"):
+        processing.process_batch(error_args)
+
+    drop_args = processing.build_parser().parse_args([
+        *base_args, "--short-sensor-policy", "drop-pair",
+        "--output-dir", str(tmp_path / "drop_out"), "--audit-dir", str(tmp_path / "drop_aud"),
+    ])
+    manifest = processing.process_batch(drop_args)
+    assert manifest["min_sensor_rows"] == 230
+    assert manifest["short_raw_record_pair_count"] == 1
+    assert manifest["incomplete_window_pair_count"] == 0
+    assert manifest["noncomparable_pair_count"] == 1
+    assert manifest["retained_pair_count"] == 16  # 18 对减去 1 对重复性不合格和 1 对原始过短
+    comparisons = list(csv.DictReader((tmp_path / "drop_out" / processing.REPEATABILITY_FILENAME).open(encoding="utf-8-sig", newline="")))
+    flagged = [row for row in comparisons if row["comparison_status"] == "short_raw_sensor_record"]
+    assert len(flagged) == 1
+    assert (int(flagged[0]["model_id"]), int(flagged[0]["angle_deg"]), float(flagged[0]["flow_speed_m_s"])) == (1, 60, 0.3)
+    assert flagged[0]["retained"] == "False"
+    assert flagged[0]["round2_FX_0_N"] == ""
+    assert float(flagged[0]["difference_ratio_percent"]) == processing.DEFAULT_INCOMPLETE_ERROR_PERCENT

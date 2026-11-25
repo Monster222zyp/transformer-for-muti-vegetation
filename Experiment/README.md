@@ -130,7 +130,15 @@ Python 公共函数 `summarize_sensor_tree` 保留原七个位置参数；旧调
 多类材料必须显式提供 `rotated_classifications` 和 `stiffness_by_code`，主 CLI
 已经始终这样调用。
 
-## zyp 批次：17 组全部重新采集（2026-10-21）
+## 论文正式数据集
+
+正式训练集为 `datasets/towing_291/dataset.jsonl`。17 种布局、六个方位角和三档速度构成 306 组工况，每组拖曳两次。按采集时钟取 `[2,6)` 秒，对应拖车启动后 `[1,5)` 秒。剔除 3 组记录过短和 12 组双轮阻力差异超过 15% 的工况，保留 291 组，三档速度分别为 90、99、102 组。
+
+```powershell
+python Experiment/process_zyp_data.py --angle-step-degrees 60 --start-seconds 2 --end-seconds 6 --short-sensor-policy drop-pair --output-dir datasets/towing_291 --audit-dir datasets/towing_291/audit
+```
+
+## 历史全角度批次（2026-10-21）
 
 `data/zyp/model1`～`model17` 每组都有 24 个角度、3 档流速和 2 轮实验，
 合计 2448 份 sensor 和同数 gather。使用专门入口，避免历史 full17 模式中
@@ -174,7 +182,7 @@ gather 的第 2 列为 X 位移，原值乘 `1e-6` 换算为 m，以位移拟合
 
 ```powershell
 & 'C:\Users\Mayn\miniconda3\envs\Transformer\python.exe' Experiment/filter_sensor_data.py `
-  --input-path 'C:\Users\Mayn\Desktop\myfiles\Transformer project\raw_data_17\model15' `
+  --input-path 'D:\myfiles\Transformer project\raw_data_17\model15' `
   --output-path 'filtered_data\model_15' `
   --mode lowpass --fs 1000 --cutoff 2 --order 5 --columns all `
   --trim-head 2400 --trim-tail 5600 --no-overwrite
