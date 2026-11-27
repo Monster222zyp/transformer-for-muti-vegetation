@@ -39,8 +39,8 @@ model:
   use_derf: false  # 用 Dynamic erf 替换 LayerNorm，FiLM 仍由上方开关控制。
   # x 越大越靠上游；水流从 x+ 一侧流向 x- 一侧。
   # soft 使用 ReLU(x_target-x_source-tolerance) 惩罚下游 source，但不完全屏蔽。
-  #none soft hard 分别表示不使用、使用软屏蔽和使用硬屏蔽；hard 会直接将下游 source 的注意力权重置零。
-  directional_attention_mode: hard
+  # none / soft / hard 分别表示不使用、使用软屏蔽和使用硬屏蔽；mask 消融中 soft+relu 表现最优。
+  directional_attention_mode: soft
   directional_soft_activation: relu
   directional_soft_strength: 1.0
   directional_tolerance: 0.000001
