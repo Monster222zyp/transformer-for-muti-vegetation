@@ -3,18 +3,22 @@
 Reads the 17 hexagonal-lattice configurations from ``Experiment/input.csv`` and
 stiffness values from ``Experiment/stiffness_config.yaml``, then renders a
 compact IEEE double-column figure with:
-  - Small, crisp hexagonal mounting plates for all 17 layouts (with plant counts),
-  - Each occupied plant rendered as a rigid cylindrical stem plus three flexible
-    blades arranged at equal 120-degree intervals (upper-left, upper-right, and
-    straight down at the 0-degree reference orientation),
-  - A large, prominent flexural-rigidity legend and a reference geometry inset
-    indicating incoming flow direction, 0-degree blade orientation, and grid
-    spacing (l_g = 0.075 m).
+  - Compact hexagonal mounting plates for all 17 layouts in a 6x3 grid,
+  - Each occupied plant rendered as a unified cylinder + 3 equal-angle blades
+    silhouette (upper-left 150 deg, upper-right 30 deg, straight down 270 deg)
+    in the original gray / yellow / black color scheme with a single thin outer
+    border and crisp black-outlined empty grid sites,
+  - Cell 18 (row 3, col 6): local 7-node hexagonal grid unit with a centered
+    plant illustrating blade orientation (120 deg, 0 deg) and grid spacing
+    (l_g = 0.075 m),
+  - Full-width bottom panel combining a LARGE flexural-rigidity legend (left)
+    and a compact line chart of layout counts per plant count N (right).
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import math
 import re
@@ -132,7 +136,7 @@ def read_stiffness_values(yaml_path: Path) -> dict[int, float]:
 
 
 def format_ei_latex(value: float) -> str:
-    """Format EI in clean scientific notation matching Table II (4 sig figs)."""
+    """Format EI in clean scientific notation matching Table III (4 sig figs)."""
     exp = int(math.floor(math.log10(value)))
     mantissa = value / (10.0**exp)
     return rf"${mantissa:.3f}\!\times\!10^{{{exp}}}\ \mathrm{{N{{\cdot}}m^2}}$"
@@ -147,13 +151,7 @@ def build_unified_plant_outline(
     blade_width_ratio: float = 0.115,
     arc_steps: int = 16,
 ) -> list[tuple[float, float]]:
-    """Build a single closed outer silhouette of cylinder stem + 3 blades.
-
-    Traces the exact union boundary counterclockwise with zero interior lines:
-    for each blade (30 deg, 150 deg, 270 deg), walks out along the right blade
-    edge, across the tip, back to the stem circle, then follows the circular
-    stem arc to the next blade.
-    """
+    """Build a single closed outer silhouette of cylinder stem + 3 blades."""
     r_stem = stem_r_ratio * scale
     r_tip = blade_tip_ratio * scale
     half_w = 0.5 * blade_width_ratio * scale
@@ -161,26 +159,20 @@ def build_unified_plant_outline(
         raise ValueError("Blade half-width must be strictly less than stem radius.")
 
     delta = math.asin(half_w / r_stem)
-    # Traverse blades in counterclockwise order: 30 deg -> 150 deg -> 270 deg
     ordered_angles = (30.0, 150.0, 270.0)
     verts: list[tuple[float, float]] = []
 
     for idx, angle_deg in enumerate(ordered_angles):
         alpha = math.radians(angle_deg)
         ux, uy = math.cos(alpha), math.sin(alpha)
-        nx, ny = -uy, ux  # left-hand perpendicular unit vector
+        nx, ny = -uy, ux
 
-        # Right-side root on stem circle (angle = alpha - delta)
         a_right = alpha - delta
         verts.append((cx + r_stem * math.cos(a_right), cy + r_stem * math.sin(a_right)))
-        # Right-side blade tip
         verts.append((cx + ux * r_tip - nx * half_w, cy + uy * r_tip - ny * half_w))
-        # Left-side blade tip
         verts.append((cx + ux * r_tip + nx * half_w, cy + uy * r_tip + ny * half_w))
-        # Left-side root on stem circle (angle = alpha + delta)
-        a_left = alpha + delta
 
-        # Smooth circular stem arc from this blade's left root to the next blade's right root
+        a_left = alpha + delta
         next_alpha = math.radians(ordered_angles[(idx + 1) % 3])
         if next_alpha <= alpha:
             next_alpha += 2.0 * math.pi
@@ -203,7 +195,7 @@ def draw_plant(
     stem_r_ratio: float = 0.145,
     blade_tip_ratio: float = 0.440,
     blade_width_ratio: float = 0.115,
-    outline_lw: float = 0.28,
+    outline_lw: float = 0.26,
     zorder_base: float = 3.0,
 ) -> None:
     """Draw a top-view plant with a single thin outer border and no inner border."""
@@ -239,8 +231,6 @@ def draw_hex_plate(
     title_num: int,
 ) -> None:
     """Draw one compact hexagonal configuration tile."""
-    # Circumradius = 3.82 * spacing ensures all corner/edge blades sit strictly
-    # inside the hexagonal plate with uniform margin on all 6 sides.
     plate_r = 3.82 * spacing
     hex_verts = [
         (
@@ -254,7 +244,7 @@ def draw_hex_plate(
         closed=True,
         facecolor="#F8FAFC",
         edgecolor="#CBD5E1",
-        linewidth=0.75,
+        linewidth=0.70,
         joinstyle="round",
         zorder=0.5,
     )
@@ -262,7 +252,6 @@ def draw_hex_plate(
 
     pts = [(center_x + x * spacing, center_y + y * spacing) for x, y in coords]
 
-    # Faint triangular lattice mesh
     for a, b in pairs:
         x1, y1 = pts[a]
         x2, y2 = pts[b]
@@ -270,13 +259,12 @@ def draw_hex_plate(
             [x1, x2],
             [y1, y2],
             color="#C8CFD6",
-            linewidth=0.38,
+            linewidth=0.35,
             solid_capstyle="round",
             zorder=1.0,
         )
 
-    # Draw empty grid sites with crisp black outlines, then occupied plants
-    empty_r = 0.082 * spacing
+    empty_r = 0.084 * spacing
     for (px, py), val in zip(pts, values):
         if val == 0:
             hole = Circle(
@@ -284,7 +272,7 @@ def draw_hex_plate(
                 radius=empty_r,
                 facecolor="#FFFFFF",
                 edgecolor="#000000",
-                linewidth=0.50,
+                linewidth=0.46,
                 zorder=2.0,
             )
             ax.add_patch(hole)
@@ -298,36 +286,151 @@ def draw_hex_plate(
                 stem_r_ratio=0.145,
                 blade_tip_ratio=0.440,
                 blade_width_ratio=0.115,
-                outline_lw=0.28,
+                outline_lw=0.25,
                 zorder_base=3.0,
             )
 
-    # Clean configuration label centered above the hexagonal plate
     plant_count = sum(1 for v in values if v != 0)
     top_hex_y = center_y + plate_r * math.sqrt(3.0) / 2.0
-    label_y = top_hex_y + 0.050
+    label_y = top_hex_y + 0.042
     ax.text(
         center_x,
         label_y,
         f"Layout {title_num} ($N = {plant_count}$)",
         ha="center",
         va="bottom",
-        fontsize=7.6,
+        fontsize=7.2,
         fontweight="bold",
         color="#1E293B",
         zorder=5.0,
     )
 
 
-def draw_legend_and_reference_panel(
+def draw_grid_orientation_cell(
+    ax: plt.Axes,
+    center_x: float,
+    center_y: float,
+    spacing: float,
+    cell_w: float,
+    cell_y0: float,
+    row_h: float,
+) -> None:
+    """Draw Cell 18: 7-node local hexagonal grid with centered plant (theta=0 deg, l_g)."""
+    plate_r = 3.82 * spacing
+    top_hex_y = center_y + plate_r * math.sqrt(3.0) / 2.0
+    bot_hex_y = center_y - plate_r * math.sqrt(3.0) / 2.0
+
+    # Header aligned horizontally with Layout 13..17 titles
+    ax.text(
+        center_x,
+        top_hex_y + 0.042,
+        "Grid spacing",
+        ha="center",
+        va="bottom",
+        fontsize=7.3,
+        fontweight="bold",
+        color="#0F172A",
+        zorder=5.0,
+    )
+
+    # Subtle rounded frame matching the vertical span of adjacent hexagons
+    box_w = cell_w * 0.94
+    box_h = top_hex_y - bot_hex_y
+    frame = FancyBboxPatch(
+        (center_x - box_w / 2.0, bot_hex_y),
+        box_w,
+        box_h,
+        boxstyle="round,pad=0.0,rounding_size=0.055",
+        facecolor="#F8FAFC",
+        edgecolor="#94A3B8",
+        linewidth=0.75,
+        zorder=0.5,
+    )
+    ax.add_patch(frame)
+
+    # 7-node local hexagonal unit centered for balanced top/bottom margin
+    g_cx = center_x
+    g_cy = center_y + 0.085
+    g_step = 0.262
+
+    ring_pts = [
+        (
+            g_cx + g_step * math.cos(math.radians(60.0 * k)),
+            g_cy + g_step * math.sin(math.radians(60.0 * k)),
+        )
+        for k in range(6)
+    ]
+
+    # Triangular lattice edges
+    for k in range(6):
+        x1, y1 = ring_pts[k]
+        x2, y2 = ring_pts[(k + 1) % 6]
+        ax.plot([g_cx, x1], [g_cy, y1], color="#B8C0C8", linewidth=0.70, zorder=1.5)
+        ax.plot([x1, x2], [y1, y2], color="#B8C0C8", linewidth=0.70, zorder=1.5)
+
+    # Emphasize bottom horizontal edge between ring_pts[4] (240 deg) and ring_pts[5] (300 deg)
+    bx1, by1 = ring_pts[4]
+    bx2, by2 = ring_pts[5]
+    ax.plot([bx1, bx2], [by1, by2], color="#000000", linewidth=1.05, zorder=2.2)
+
+    # 7 grid nodes (center + 6 neighbours) with crisp black outlines
+    for k, (nx, ny) in enumerate([(g_cx, g_cy)] + ring_pts):
+        is_endpoint = k in (5, 6)
+        node = Circle(
+            (nx, ny),
+            radius=0.036,
+            facecolor="#FFFFFF",
+            edgecolor="#000000",
+            linewidth=0.95 if is_endpoint else 0.70,
+            zorder=3.0,
+        )
+        ax.add_patch(node)
+
+    # Dimension bracket directly below the bottom horizontal edge of the 7-node hex
+    dim_y = by1 - 0.082
+    for ex, ey in ((bx1, by1), (bx2, by2)):
+        ax.plot(
+            [ex, ex],
+            [ey - 0.040, dim_y - 0.022],
+            color="#334155",
+            linewidth=0.60,
+            zorder=2.0,
+        )
+    dim_arrow = FancyArrowPatch(
+        (bx1, dim_y),
+        (bx2, dim_y),
+        arrowstyle="<|-|>,head_length=2.8,head_width=1.8",
+        color="#000000",
+        linewidth=0.80,
+        zorder=4.0,
+    )
+    ax.add_patch(dim_arrow)
+    ax.text(
+        g_cx,
+        dim_y - 0.032,
+        r"$l_g = 0.075\ \mathrm{m}$",
+        ha="center",
+        va="top",
+        fontsize=6.9,
+        fontweight="bold",
+        color="#0F172A",
+        zorder=5.0,
+    )
+
+
+def draw_bottom_dashboard(
+    fig: plt.Figure,
     ax: plt.Axes,
     x0: float,
     y0: float,
     width: float,
     height: float,
+    fig_w: float,
+    fig_h: float,
     stiffness_map: dict[int, float],
+    plant_counts: list[int],
 ) -> None:
-    """Draw a large, prominent legend + reference-orientation inset panel."""
+    """Draw full-width bottom panel: LARGE Rigidity Legend (left) + Line Chart (right)."""
     panel = FancyBboxPatch(
         (x0, y0),
         width,
@@ -335,22 +438,22 @@ def draw_legend_and_reference_panel(
         boxstyle="round,pad=0.0,rounding_size=0.08",
         facecolor="#F8FAFC",
         edgecolor="#94A3B8",
-        linewidth=0.95,
+        linewidth=0.90,
         zorder=0.5,
     )
     ax.add_patch(panel)
 
-    # Left 62.5% for LARGE stiffness legend; right 37.5% for Grid & Orientation key
-    split_x = x0 + width * 0.625
+    # Left 52.5% for LARGE Flexural Rigidity Legend; right 47.5% for Line Chart
+    split_x = x0 + width * 0.525
     ax.plot(
         [split_x, split_x],
-        [y0 + 0.09, y0 + height - 0.09],
+        [y0 + 0.10, y0 + height - 0.10],
         color="#CBD5E1",
         linewidth=0.85,
         zorder=1.0,
     )
 
-    header_y = y0 + height - 0.115
+    header_y = y0 + height - 0.105
 
     # -------------------------------------------------------------------------
     # LEFT: LARGE FLEXURAL RIGIDITY LEGEND
@@ -363,16 +466,16 @@ def draw_legend_and_reference_panel(
         "Flexural Rigidity Legend",
         ha="center",
         va="top",
-        fontsize=9.5,
+        fontsize=9.6,
         fontweight="bold",
         color="#0F172A",
         zorder=5.0,
     )
 
-    # Spacious 2x2 grid with LARGE plant-with-leaves icons (~3.3x larger than tiles)
-    icon_scale = 0.45
-    col_xs = [x0 + 0.27, x0 + left_w * 0.505 + 0.20]
-    row_ys = [y0 + height * 0.545, y0 + height * 0.215]
+    # Spacious 2x2 grid with LARGE unified-outline plant icons (~4x larger than tiles)
+    icon_scale = 0.51
+    col_xs = [x0 + 0.37, x0 + left_w * 0.505 + 0.28]
+    row_ys = [y0 + height * 0.555, y0 + height * 0.215]
 
     legend_items = [
         (1, col_xs[0], row_ys[0]),
@@ -382,7 +485,7 @@ def draw_legend_and_reference_panel(
     ]
 
     for code, ix, iy in legend_items:
-        text_x = ix + 0.225
+        text_x = ix + 0.275
         if code in STIFFNESS_STYLES:
             draw_plant(
                 ax,
@@ -393,34 +496,34 @@ def draw_legend_and_reference_panel(
                 stem_r_ratio=0.155,
                 blade_tip_ratio=0.455,
                 blade_width_ratio=0.120,
-                outline_lw=0.48,
+                outline_lw=0.52,
                 zorder_base=3.0,
             )
             title_txt = STIFFNESS_STYLES[code]["name"]
             sub_txt = format_ei_latex(stiffness_map[code])
             ax.text(
                 text_x,
-                iy + 0.072,
+                iy + 0.082,
                 title_txt,
                 ha="left",
                 va="center",
-                fontsize=8.7,
+                fontsize=9.1,
                 fontweight="bold",
                 color="#0F172A",
                 zorder=5.0,
             )
             ax.text(
                 text_x,
-                iy - 0.078,
+                iy - 0.082,
                 sub_txt,
                 ha="left",
                 va="center",
-                fontsize=7.9,
+                fontsize=8.3,
                 color="#334155",
                 zorder=5.0,
             )
         else:
-            r_cross = 0.145
+            r_cross = 0.165
             for deg in (0.0, 60.0, 120.0):
                 rad = math.radians(deg)
                 dx, dy = r_cross * math.cos(rad), r_cross * math.sin(rad)
@@ -428,209 +531,123 @@ def draw_legend_and_reference_panel(
                     [ix - dx, ix + dx],
                     [iy - dy, iy + dy],
                     color="#B8C0C8",
-                    linewidth=0.70,
+                    linewidth=0.75,
                     zorder=1.5,
                 )
             hole = Circle(
                 (ix, iy),
-                radius=0.072,
+                radius=0.080,
                 facecolor="#FFFFFF",
                 edgecolor="#000000",
-                linewidth=0.85,
+                linewidth=0.90,
                 zorder=2.5,
             )
             ax.add_patch(hole)
             ax.text(
                 text_x,
-                iy + 0.072,
+                iy + 0.082,
                 "Empty site",
                 ha="left",
                 va="center",
-                fontsize=8.7,
+                fontsize=9.1,
                 fontweight="bold",
                 color="#0F172A",
                 zorder=5.0,
             )
             ax.text(
                 text_x,
-                iy - 0.078,
+                iy - 0.082,
                 "Unoccupied slot",
                 ha="left",
                 va="center",
-                fontsize=7.9,
+                fontsize=8.3,
                 color="#475569",
                 zorder=5.0,
             )
 
     # -------------------------------------------------------------------------
-    # RIGHT: GRID SPACING (7-NODE HEX UNIT) & BLADE ORIENTATION (0 DEG)
+    # RIGHT: SMALL LINE CHART — NUMBER OF LAYOUTS PER PLANT COUNT N
     # -------------------------------------------------------------------------
     right_w = x0 + width - split_x
     right_cx = split_x + right_w / 2.0
     ax.text(
         right_cx,
         header_y,
-        r"Grid & Orientation ($\theta = 0^\circ$)",
+        "Layouts per Plant Count (Total = 17)",
         ha="center",
         va="top",
-        fontsize=8.1,
+        fontsize=9.2,
         fontweight="bold",
         color="#0F172A",
         zorder=5.0,
     )
 
-    # --- Left sub-area: Enlarged single plant showing 120 deg & 0 deg ref ---
-    p_x = split_x + right_w * 0.255
-    p_y = y0 + height * 0.445
-    ref_scale = 0.47
+    counts_by_n = sorted(Counter(plant_counts).items())
+    xs = [n for n, _ in counts_by_n]
+    ys = [cnt for _, cnt in counts_by_n]
 
-    # Dashed 0-degree reference line extending straight downward
-    ref_bot = p_y - 0.315
-    ax.plot(
-        [p_x, p_x],
-        [p_y, ref_bot],
-        color="#64748B",
-        linewidth=0.85,
-        linestyle=(0, (3, 2)),
-        zorder=2.0,
+    # Position the embedded line-chart Axes cleanly inside the right sub-panel
+    chart_x0 = split_x + 0.50
+    chart_x1 = x0 + width - 0.16
+    chart_y0 = y0 + 0.35
+    chart_y1 = y0 + height - 0.34
+
+    chart_ax = fig.add_axes(
+        [
+            chart_x0 / fig_w,
+            chart_y0 / fig_h,
+            (chart_x1 - chart_x0) / fig_w,
+            (chart_y1 - chart_y0) / fig_h,
+        ]
     )
-    ax.text(
-        p_x + 0.04,
-        ref_bot + 0.015,
-        r"$0^\circ$",
-        ha="left",
-        va="center",
-        fontsize=7.6,
-        fontweight="bold",
-        color="#475569",
-        zorder=5.0,
-    )
+    chart_ax.set_facecolor("none")
 
-    # 120-degree arc between upper-right (30 deg) and upper-left (150 deg) blades
-    arc = Arc(
-        (p_x, p_y),
-        width=0.26,
-        height=0.26,
-        angle=0.0,
-        theta1=30.0,
-        theta2=150.0,
-        color="#475569",
-        linewidth=0.75,
-        zorder=2.5,
-    )
-    ax.add_patch(arc)
-    ax.text(
-        p_x,
-        p_y + 0.165,
-        r"$120^\circ$",
-        ha="center",
-        va="bottom",
-        fontsize=7.3,
-        color="#334155",
-        zorder=5.0,
-    )
-
-    draw_plant(
-        ax,
-        p_x,
-        p_y,
-        ref_scale,
-        1,
-        stem_r_ratio=0.155,
-        blade_tip_ratio=0.455,
-        blade_width_ratio=0.115,
-        outline_lw=0.48,
-        zorder_base=3.0,
-    )
-
-    # --- Right sub-area: 7-node local hexagonal grid showing l_g = 0.075 m ---
-    g_cx = split_x + right_w * 0.725
-    g_cy = y0 + height * 0.515
-    g_step = 0.285  # edge length of the mini hexagonal lattice unit
-
-    # 7-node local hexagonal unit: center + 6 surrounding neighbors
-    ring_pts = [
-        (
-            g_cx + g_step * math.cos(math.radians(60.0 * k)),
-            g_cy + g_step * math.sin(math.radians(60.0 * k)),
-        )
-        for k in range(6)
-    ]
-    all_grid_pts = [(g_cx, g_cy)] + ring_pts
-
-    # Draw triangular lattice edges (center-to-ring + outer hexagon edges)
-    for k in range(6):
-        x1, y1 = ring_pts[k]
-        x2, y2 = ring_pts[(k + 1) % 6]
-        ax.plot(
-            [g_cx, x1],
-            [g_cy, y1],
-            color="#B0B8C0",
-            linewidth=0.75,
-            zorder=1.5,
-        )
-        ax.plot(
-            [x1, x2],
-            [y1, y2],
-            color="#B0B8C0",
-            linewidth=0.75,
-            zorder=1.5,
-        )
-
-    # Highlight the bottom horizontal lattice edge (between k=4 at 240 deg and k=5 at 300 deg)
-    bx1, by1 = ring_pts[4]
-    bx2, by2 = ring_pts[5]
-    ax.plot(
-        [bx1, bx2],
-        [by1, by2],
-        color="#000000",
-        linewidth=1.10,
-        zorder=2.2,
-    )
-
-    # Draw all 7 grid nodes cleanly with crisp black outlines
-    for idx_pt, (nx, ny) in enumerate(all_grid_pts):
-        is_endpoint = idx_pt in (5, 6)  # ring_pts[4] and ring_pts[5]
-        node = Circle(
-            (nx, ny),
-            radius=0.040,
-            facecolor="#FFFFFF",
-            edgecolor="#000000",
-            linewidth=1.05 if is_endpoint else 0.75,
-            zorder=3.0,
-        )
-        ax.add_patch(node)
-
-    # Dimension bracket directly below the bottom horizontal edge of the 7-node hex
-    dim_y = by1 - 0.115
-    for ex, ey in ((bx1, by1), (bx2, by2)):
-        ax.plot(
-            [ex, ex],
-            [ey - 0.045, dim_y - 0.025],
-            color="#475569",
-            linewidth=0.65,
-            zorder=2.0,
-        )
-    dim_arrow = FancyArrowPatch(
-        (bx1, dim_y),
-        (bx2, dim_y),
-        arrowstyle="<|-|>,head_length=3.2,head_width=2.1",
+    # Subtle shaded fill under the line + crisp dark line & markers
+    chart_ax.fill_between(xs, 0, ys, color="#CBD5E1", alpha=0.35, zorder=1.5)
+    chart_ax.plot(
+        xs,
+        ys,
         color="#1E293B",
-        linewidth=0.90,
-        zorder=4.0,
+        linewidth=1.35,
+        marker="o",
+        markersize=4.5,
+        markerfacecolor="#1E293B",
+        markeredgecolor="#FFFFFF",
+        markeredgewidth=0.70,
+        zorder=3.0,
     )
-    ax.add_patch(dim_arrow)
-    ax.text(
-        g_cx,
-        dim_y - 0.048,
-        r"$l_g = 0.075\ \mathrm{m}$",
-        ha="center",
-        va="top",
-        fontsize=7.6,
-        fontweight="bold",
-        color="#0F172A",
-        zorder=5.0,
-    )
+
+    # Direct integer count annotations above each point
+    for x_val, y_val in zip(xs, ys):
+        chart_ax.text(
+            x_val,
+            y_val + 0.22,
+            str(y_val),
+            ha="center",
+            va="bottom",
+            fontsize=6.8,
+            fontweight="bold",
+            color="#0F172A",
+            zorder=4.0,
+        )
+
+    chart_ax.set_xlim(2.8, 23.2)
+    chart_ax.set_ylim(0.0, 3.85)
+    chart_ax.set_xticks(xs)
+    chart_ax.set_yticks([0, 1, 2, 3])
+    chart_ax.tick_params(axis="x", labelsize=6.9, length=2.8, width=0.7, pad=2.0, colors="#1E293B")
+    chart_ax.tick_params(axis="y", labelsize=6.9, length=2.8, width=0.7, pad=2.5, colors="#1E293B")
+    chart_ax.set_xlabel(r"Plant count, $N$", fontsize=7.6, fontweight="bold", color="#1E293B", labelpad=2.0)
+    chart_ax.set_ylabel("Layouts", fontsize=7.6, fontweight="bold", color="#1E293B", labelpad=3.0)
+
+    chart_ax.yaxis.grid(True, color="#E2E8F0", linewidth=0.60, linestyle="-", zorder=0.5)
+    chart_ax.set_axisbelow(True)
+    chart_ax.spines["top"].set_visible(False)
+    chart_ax.spines["right"].set_visible(False)
+    chart_ax.spines["left"].set_color("#475569")
+    chart_ax.spines["bottom"].set_color("#475569")
+    chart_ax.spines["left"].set_linewidth(0.75)
+    chart_ax.spines["bottom"].set_linewidth(0.75)
 
 
 def create_figure(
@@ -648,6 +665,8 @@ def create_figure(
     if len(configs) != 17:
         raise ValueError(f"Expected 17 configurations, got {len(configs)}.")
 
+    plant_counts = [sum(1 for v in cfg if v != 0) for cfg in configs]
+
     rc = {
         "font.family": "sans-serif",
         "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
@@ -659,22 +678,28 @@ def create_figure(
         "savefig.facecolor": "#FFFFFF",
     }
 
-    fig_w, fig_h = 7.10, 5.18  # IEEE double-column width (~180 mm)
-    cols, rows = 5, 4
+    # Compact IEEE double-column layout: 6x3 top grid + full-width bottom dashboard
+    fig_w, fig_h = 7.10, 4.96
+    cols, rows = 6, 3
 
     margin_x = 0.08
-    margin_top = 0.08
-    margin_bot = 0.08
-    gap_x = 0.12
-    gap_y = 0.14
+    margin_top = 0.06
+    margin_bot = 0.07
+    gap_x = 0.10
+    gap_y = 0.12
+    dashboard_h = 1.38
+    dashboard_gap = 0.14
+
+    grid_top = fig_h - margin_top
+    grid_bot = margin_bot + dashboard_h + dashboard_gap
+    grid_h = grid_top - grid_bot
 
     usable_w = fig_w - 2.0 * margin_x
-    usable_h = fig_h - margin_top - margin_bot
     col_w = (usable_w - (cols - 1) * gap_x) / cols
-    row_h = (usable_h - (rows - 1) * gap_y) / rows
+    row_h = (grid_h - (rows - 1) * gap_y) / rows
 
-    # Compact hexagon grid spacing inside each cell (keeps every blade inside plate)
-    hex_spacing = 0.140
+    # Compact hexagon grid spacing inside each 6x3 cell
+    hex_spacing = 0.121
 
     with mpl.rc_context(rc):
         fig = plt.figure(figsize=(fig_w, fig_h), facecolor="#FFFFFF")
@@ -684,15 +709,16 @@ def create_figure(
         ax.set_aspect("equal")
         ax.axis("off")
 
+        # Draw Layouts 1..17 in cells 0..16
         for idx, values in enumerate(configs):
             r = idx // cols
             c = idx % cols
 
             cell_x0 = margin_x + c * (col_w + gap_x)
-            cell_y0 = fig_h - margin_top - (r + 1) * row_h - r * gap_y
+            cell_y0 = grid_top - (r + 1) * row_h - r * gap_y
 
             cx = cell_x0 + col_w / 2.0
-            cy = cell_y0 + row_h * 0.43
+            cy = cell_y0 + row_h * 0.425
 
             draw_hex_plate(
                 ax=ax,
@@ -705,19 +731,31 @@ def create_figure(
                 title_num=idx + 1,
             )
 
-        # Bottom-right 3-column-wide LARGE Legend + Reference Geometry panel
-        legend_x0 = margin_x + 2 * (col_w + gap_x) + 0.02
-        legend_w = 3 * col_w + 2 * gap_x - 0.04
-        legend_y0 = margin_bot + 0.01
-        legend_h = row_h + 0.04
-
-        draw_legend_and_reference_panel(
+        # Draw Cell 18 (row 2, col 5): local 7-node grid + centered plant orientation key
+        c18_x0 = margin_x + 5 * (col_w + gap_x)
+        c18_y0 = grid_top - 3 * row_h - 2 * gap_y
+        draw_grid_orientation_cell(
             ax=ax,
-            x0=legend_x0,
-            y0=legend_y0,
-            width=legend_w,
-            height=legend_h,
+            center_x=c18_x0 + col_w / 2.0,
+            center_y=c18_y0 + row_h * 0.425,
+            spacing=hex_spacing,
+            cell_w=col_w,
+            cell_y0=c18_y0,
+            row_h=row_h,
+        )
+
+        # Draw full-width bottom dashboard: LARGE Rigidity Legend + Layout-Count Line Chart
+        draw_bottom_dashboard(
+            fig=fig,
+            ax=ax,
+            x0=margin_x,
+            y0=margin_bot,
+            width=usable_w,
+            height=dashboard_h,
+            fig_w=fig_w,
+            fig_h=fig_h,
             stiffness_map=stiffness_map,
+            plant_counts=plant_counts,
         )
 
         output_stem.parent.mkdir(parents=True, exist_ok=True)
