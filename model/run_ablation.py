@@ -32,7 +32,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = REPO_ROOT / "model" / "configs" / "base.yaml"
 # 两套 291 组实验各自保存新划分与输出，历史模型保留在原批次目录。
-DEFAULT_OUTPUT_ROOT = REPO_ROOT.parent / "ablation_291"
+DEFAULT_OUTPUT_ROOT = REPO_ROOT.parent / "ablation_final"
 DEFAULT_ABLATION_SUITE = "legacy"
 MODERN_ABLATION_SUITE = "modern"
 DEFAULT_OUTPUT_ROOTS = {

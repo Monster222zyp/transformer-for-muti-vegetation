@@ -3,7 +3,7 @@
 风格与既有 results_models.pdf 保持一致：
 - 蓝绿色圆点表示随机工况划分（sample），暖棕色菱形表示按株数留组（plant_count），
   灰线连接同一模型在两种划分下的结果，直观呈现泛化落差；
-- 虚线分隔上方 6 个学习模型（Transformer 及 4 种传统机器学习基线）与下方 3 组空间编码消融；
+- 虚线分隔上方 5 个学习模型（Transformer 及 4 种传统机器学习基线）与下方 3 组空间编码消融；
 - 每个数据点外侧直接标注精确数值（左点标于左侧、右点标于右侧），避免近距点文字重叠。
 """
 
@@ -40,10 +40,9 @@ DIVIDER_COLOR = "#9CA3AF"
 GRID_COLOR = "#E5E7EB"
 SPINE_COLOR = "#1F2937"
 
-# 9 个模型的固定展示顺序（与论文表 4、表 5 及参考图严格对应）。
+# 8 个模型的固定展示顺序。
 MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("rope_on__relative_value_on", "修正系数模型"),
-    ("rope_on__relative_value_on__predict_coefficient_off", "直接预测力"),
     ("baseline_random_forest", "随机森林"),
     ("baseline_mlp", "MLP"),
     ("baseline_ridge", "岭回归"),
@@ -52,7 +51,7 @@ MODEL_ROWS: tuple[tuple[str, str], ...] = (
     ("rope_off__relative_value_on", "仅用相对值"),
     ("rope_off__relative_value_off", "均关闭"),
 )
-ABLATION_DIVIDER_AFTER_INDEX = 5  # 在 SVR（索引 5）与 仅用 RoPE（索引 6）之间画虚线。
+ABLATION_DIVIDER_AFTER_INDEX = 4  # 在 SVR（索引 4）与仅用 RoPE（索引 5）之间画虚线。
 
 
 @dataclass(frozen=True)
@@ -167,7 +166,7 @@ def _draw_metric_panel(
     tick_fontsize: float,
     xlabel_fontsize: float,
 ) -> None:
-    """在单个坐标系中绘制一组 9 行哑铃图及外侧数据数值标注。"""
+    """在单个坐标系中绘制一组 8 行哑铃图及外侧数据数值标注。"""
     y_positions = list(range(len(MODEL_ROWS)))
     for y_idx, (suffix, _) in enumerate(MODEL_ROWS):
         sample_val = table[("sample", suffix)][spec.column]
