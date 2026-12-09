@@ -515,23 +515,13 @@ def draw_bottom_dashboard(
             ax.add_patch(hole)
             ax.text(
                 text_x,
-                iy + 0.082,
+                iy,
                 "Empty site",
                 ha="left",
                 va="center",
                 fontsize=9.1,
                 fontweight="bold",
                 color="#0F172A",
-                zorder=5.0,
-            )
-            ax.text(
-                text_x,
-                iy - 0.082,
-                "Unoccupied slot",
-                ha="left",
-                va="center",
-                fontsize=8.3,
-                color="#475569",
                 zorder=5.0,
             )
 
@@ -570,20 +560,14 @@ def draw_bottom_dashboard(
             (chart_y1 - chart_y0) / fig_h,
         ]
     )
-    chart_ax.set_facecolor("none")
-
-    # Subtle shaded fill under the line + crisp dark line & markers
-    chart_ax.fill_between(xs, 0, ys, color="#CBD5E1", alpha=0.35, zorder=1.5)
+    chart_ax.set_facecolor("#FFFFFF")
     chart_ax.plot(
         xs,
         ys,
-        color="#1E293B",
-        linewidth=1.35,
+        color="#0072BD",
+        linewidth=1.5,
         marker="o",
         markersize=4.5,
-        markerfacecolor="#1E293B",
-        markeredgecolor="#FFFFFF",
-        markeredgewidth=0.70,
         zorder=3.0,
     )
 
@@ -602,22 +586,24 @@ def draw_bottom_dashboard(
         )
 
     chart_ax.set_xlim(2.8, 23.2)
-    chart_ax.set_ylim(0.0, 3.85)
+    chart_ax.set_ylim(0.0, 4.25)
     chart_ax.set_xticks(xs)
     chart_ax.set_yticks([0, 1, 2, 3])
-    chart_ax.tick_params(axis="x", labelsize=6.9, length=2.8, width=0.7, pad=2.0, colors="#1E293B")
-    chart_ax.tick_params(axis="y", labelsize=6.9, length=2.8, width=0.7, pad=2.5, colors="#1E293B")
+    chart_ax.tick_params(
+        direction="in", bottom=True, top=True, left=True, right=True,
+        length=3.0, width=0.70, labelsize=6.9, colors="#1E293B",
+    )
+    chart_ax.tick_params(axis="x", pad=2.0)
+    chart_ax.tick_params(axis="y", pad=2.5)
     chart_ax.set_xlabel(r"Plant count, $N$", fontsize=7.6, fontweight="bold", color="#1E293B", labelpad=2.0)
     chart_ax.set_ylabel("Layouts", fontsize=7.6, fontweight="bold", color="#1E293B", labelpad=3.0)
 
-    chart_ax.yaxis.grid(True, color="#E2E8F0", linewidth=0.60, linestyle="-", zorder=0.5)
     chart_ax.set_axisbelow(True)
-    chart_ax.spines["top"].set_visible(False)
-    chart_ax.spines["right"].set_visible(False)
-    chart_ax.spines["left"].set_color("#475569")
-    chart_ax.spines["bottom"].set_color("#475569")
-    chart_ax.spines["left"].set_linewidth(0.75)
-    chart_ax.spines["bottom"].set_linewidth(0.75)
+    chart_ax.grid(False)
+    for spine in chart_ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color("#1A1A1A")
+        spine.set_linewidth(0.80)
 
 
 def create_figure(

@@ -6,13 +6,11 @@ Retains from the top-journal redesign:
   1. Refined panel surfaces, card framing/shadows, left-accent section headers,
      aligned typography, and STIX math rendering.
   2. Multi-layer stacked card silhouette on the Spatial Transformer module.
-  3. Crisp outer regular hexagonal borders around all hexagonal lattices.
-Plus new adjustment:
+  3. Crisp outer regular hexagonal borders around the Row 3 lattices.
+Plus new adjustments:
   4. Left column's three photo+caption blocks are evenly expanded & distributed
      to fill the full vertical height of the left panel with uniform 18px margins.
-All internal scientific visuals (black/gray/yellow lattice dots, uniform Spatial
-Transformer links/dots, uniform Spatial coefficients rings/dots, 6 inflow
-directions, and inflow_speed.png) stay faithful to 参考图定稿.
+  5. Row 2 shows the same eight scattered plants in three Cartesian plots.
 """
 
 from __future__ import annotations
@@ -114,19 +112,18 @@ def hex_boundary_polygon(cx: float, cy: float, radius: float) -> str:
     return " ".join(coords)
 
 
-# Exact original colors from 参考图定稿/overview_linked.svg
-MAIN_CONFIG = {
-    0: "#808080",
-    7: "#ffff00",
-    15: "#000000",
-    20: "#ffff00",
-    22: "#000000",
-    29: "#808080",
-    34: "#808080",
-    36: "#808080",
-}
-ACTIVE_8_INDICES = [0, 7, 15, 20, 22, 29, 34, 36]
-TARGET_PLANT_IDX = 15  # 3rd plant (c_3)
+# Normalized Cartesian coordinates and rigidity colors in coefficient order.
+SCATTER_PLANTS_8 = [
+    (-0.74, 0.72, "#ffff00"),  # c_1
+    (0.28, 0.80, "#000000"),  # c_2
+    (-0.78, -0.15, "#808080"),  # c_3
+    (-0.22, 0.34, "#808080"),  # c_4
+    (0.80, 0.46, "#808080"),  # c_5
+    (-0.36, -0.74, "#000000"),  # c_6
+    (0.34, -0.34, "#ffff00"),  # c_7
+    (0.84, -0.68, "#808080"),  # c_8
+]
+TARGET_PLANT_IDX = 2  # c_3
 
 MINI_CONFIG_1 = {0: "#000000", 6: "#808080", 25: "#808080", 36: "#000000"}
 MINI_CONFIG_2 = {0: "#000000", 4: "#808080", 21: "#000000", 36: "#ffff00"}
@@ -241,9 +238,12 @@ def draw_defs() -> str:
   <marker id="arrExp" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
     <path d="M 0.8 1.4 L 9.0 5.0 L 0.8 8.6 L 2.7 5.0 Z" fill="{PALETTE['arrow_exp']}"/>
   </marker>
-  <!-- Original uniform attention & inflow tips -->
+  <marker id="axisArrow" markerWidth="5.5" markerHeight="5.5" refX="4.8" refY="2.75" orient="auto">
+    <path d="M0 0L5.5 2.75L0 5.5Z" fill="#5B7287"/>
+  </marker>
+  <!-- Attention and inflow tips -->
   <marker id="attention" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-    <path d="M0 0L6 3L0 6Z" fill="#658DAC"/>
+    <path d="M0 1.2L6 3L0 4.8Z" fill="#658DAC"/>
   </marker>
   <marker id="inflowTip" markerWidth="4.8" markerHeight="4.8" refX="4.7" refY="2.4" orient="auto">
     <path d="M0 0L4.8 2.4L0 4.8Z" fill="#157AC0"/>
@@ -257,12 +257,9 @@ def draw_defs() -> str:
 
   <clipPath id="clip-hdr-mech"><rect x="720" y="66" width="386" height="142" rx="10"/></clipPath>
   <clipPath id="clip-hdr-ref"><rect x="1156" y="66" width="322" height="142" rx="10"/></clipPath>
-  <clipPath id="clip-hdr-trans"><rect x="660" y="306" width="278" height="184" rx="10"/></clipPath>
+  <clipPath id="clip-hdr-trans"><rect x="668" y="305" width="250" height="186" rx="10"/></clipPath>
   <clipPath id="clip-hdr-loss"><rect x="1416" y="626" width="234" height="148" rx="10"/></clipPath>
   <clipPath id="clip-left-panel"><rect x="16" y="16" width="272" height="788" rx="12"/></clipPath>
-  <clipPath id="clip-step1"><rect x="1064" y="614" width="312" height="40" rx="7"/></clipPath>
-  <clipPath id="clip-step2"><rect x="1064" y="675" width="312" height="40" rx="7"/></clipPath>
-  <clipPath id="clip-step3"><rect x="1064" y="736" width="312" height="40" rx="7"/></clipPath>
 </defs>"""
 
 
@@ -314,6 +311,57 @@ def draw_hex_configuration_orig_with_border(
     return "\n".join(parts)
 
 
+def draw_xy_axes(
+    box_cx: float,
+    box_cy: float,
+    *,
+    fill: str,
+    stroke: str,
+    fill_opacity: float = 1.0,
+) -> str:
+    ox, oy = box_cx, box_cy
+    x_half, y_half = 88, 58
+    right, top = ox + x_half, oy - y_half
+    return "\n".join([
+        f'<rect x="{ox - 100:g}" y="{oy - 67:g}" width="200" height="134" rx="8.5" '
+        f'fill="{fill}" fill-opacity="{fill_opacity:g}" stroke="{stroke}" stroke-width="1.05"/>',
+        '<g stroke="#5B7287" stroke-width="1.35" stroke-linecap="round" marker-end="url(#axisArrow)">'
+        f'<line x1="{ox - x_half:g}" y1="{oy:g}" x2="{right:g}" y2="{oy:g}"/>'
+        f'<line x1="{ox:g}" y1="{oy + y_half:g}" x2="{ox:g}" y2="{top:g}"/>'
+        '</g>',
+        f'<g font-family="{FONT_MATH}" font-style="italic" font-size="13" fill="#5B7287">'
+        f'<text x="{right - 2:g}" y="{oy + 14:g}" text-anchor="middle">x</text>'
+        f'<text x="{ox - 10:g}" y="{top + 5:g}" text-anchor="middle">y</text>'
+        f'<text x="{ox - 7:g}" y="{oy + 11:g}" text-anchor="end" opacity="0.75">O</text>'
+        '</g>',
+    ])
+
+
+def draw_plant_axes(
+    cx: float,
+    cy: float,
+    stroke: str,
+    *,
+    fill: str = "#FFFFFF",
+    fill_opacity: float = 0.88,
+) -> tuple[str, list[tuple[float, float, str]]]:
+    axes = draw_xy_axes(cx, cy, fill=fill, stroke=stroke, fill_opacity=fill_opacity)
+    plot_rx, plot_ry = 76, 48
+    plants = [(cx + u * plot_rx, cy - v * plot_ry, color) for u, v, color in SCATTER_PLANTS_8]
+    return axes, plants
+
+
+def draw_scatter_configuration(cx: float, cy: float) -> str:
+    axes, plants = draw_plant_axes(cx, cy, "#D0DBE6")
+    parts = [axes]
+    for px, py, color in plants:
+        parts.append(
+            f'<circle cx="{px:.2f}" cy="{py:.2f}" r="5.6" '
+            f'fill="{color}" stroke="#2f2f2f" stroke-width="0.8"/>'
+        )
+    return "\n".join(parts)
+
+
 def draw_token_column(cx: float, y_top: float, symbol: str, kind: str) -> str:
     """Uniform clean vertical token column (x_1..x_n or c_1..c_n), matching original semantics."""
     if kind == "input":
@@ -355,10 +403,7 @@ def draw_token_column(cx: float, y_top: float, symbol: str, kind: str) -> str:
 
 
 def draw_spatial_transformer_v2(card_x: float, card_y: float, card_w: float, card_h: float) -> str:
-    """
-    Stacked card silhouette (request #2) + crisp card/header styling (request #1)
-    + outer regular hexagon border (request #3), with original internal dots & uniform arrows.
-    """
+    """Stacked transformer card with attention on scattered plant coordinates."""
     parts: list[str] = []
 
     # Stacked multi-layer card effect (kept per user request #2)
@@ -388,44 +433,55 @@ def draw_spatial_transformer_v2(card_x: float, card_y: float, card_w: float, car
         f'font-size="16" font-weight="700" fill="{PALETTE["trans_dark"]}">Spatial Transformer</text>'
     )
 
-    # Internal 37-site hexagonal lattice: 100% verbatim from 参考图定稿/overview_linked.svg
-    g_cx = card_x + card_w / 2.0
-    g_cy = card_y + 109.0
-    orig_cx, orig_cy = 812.0, 415.2205
-    orig_pitch = 22.576271186440675
+    g_cx = card_x + card_w / 2
+    g_cy = card_y + (32 + card_h) / 2
+    axes, plants = draw_plant_axes(g_cx, g_cy, "#E4DFF2", fill="#FAF9FE", fill_opacity=1.0)
+    parts.append(axes)
+    tx, ty, _ = plants[TARGET_PLANT_IDX]
+    source_r, target_r = 5.6, 7.0
 
-    # Outer regular hexagon border (kept per user request #3)
-    poly = hex_boundary_polygon(g_cx, g_cy, orig_pitch * 3.52)
-    parts.append(
-        f'<polygon points="{poly}" fill="#FAF9FE" stroke="#DFDAEE" stroke-width="0.95" stroke-linejoin="round"/>'
-    )
+    # Fan the arrivals around c_3, routing c_5 below c_4 and c_8 between c_6 and c_7.
+    control_offsets = {
+        0: (-14, 0),
+        1: (-13, -37),
+        3: (7, -8),
+        4: (15, -1),
+        5: (-14, 21),
+        6: (-4, 0),
+        7: (45, 32),
+    }
+    for idx, (sx, sy, _) in enumerate(plants):
+        if idx == TARGET_PLANT_IDX:
+            continue
+        dx, dy = control_offsets[idx]
+        qx, qy = (sx + tx) / 2 + dx, (sy + ty) / 2 + dy
 
-    dx, dy = g_cx - orig_cx, g_cy - orig_cy
-    verbatim_interior = """<circle cx="800.7118644067797" cy="356.56610169491523" r="1.8" fill="#000000"/><circle cx="823.2881355932203" cy="356.56610169491523" r="1.8" fill="#000000"/><circle cx="845.8644067796611" cy="356.56610169491523" r="1.8" fill="#000000"/><circle cx="766.8474576271186" cy="376.1171525423729" r="1.8" fill="#000000"/><circle cx="789.4237288135594" cy="376.1171525423729" r="1.8" fill="#000000"/><circle cx="812.0" cy="376.1171525423729" r="1.8" fill="#000000"/><circle cx="857.1525423728814" cy="376.1171525423729" r="1.8" fill="#000000"/><circle cx="755.5593220338983" cy="395.6682033898305" r="1.8" fill="#000000"/><circle cx="778.1355932203389" cy="395.6682033898305" r="1.8" fill="#000000"/><circle cx="800.7118644067797" cy="395.6682033898305" r="1.8" fill="#000000"/><circle cx="823.2881355932203" cy="395.6682033898305" r="1.8" fill="#000000"/><circle cx="845.8644067796611" cy="395.6682033898305" r="1.8" fill="#000000"/><circle cx="868.4406779661017" cy="395.6682033898305" r="1.8" fill="#000000"/><circle cx="766.8474576271186" cy="415.2217627118644" r="1.8" fill="#000000"/><circle cx="789.4237288135594" cy="415.2217627118644" r="1.8" fill="#000000"/><circle cx="812.0" cy="415.2217627118644" r="1.8" fill="#000000"/><circle cx="834.5762711864406" cy="415.2217627118644" r="1.8" fill="#000000"/><circle cx="879.728813559322" cy="415.2217627118644" r="1.8" fill="#000000"/><circle cx="778.1355932203389" cy="434.772813559322" r="1.8" fill="#000000"/><circle cx="800.7118644067797" cy="434.772813559322" r="1.8" fill="#000000"/><circle cx="823.2881355932203" cy="434.772813559322" r="1.8" fill="#000000"/><circle cx="845.8644067796611" cy="434.772813559322" r="1.8" fill="#000000"/><circle cx="868.4406779661017" cy="434.772813559322" r="1.8" fill="#000000"/><circle cx="766.8474576271186" cy="454.32386440677965" r="1.8" fill="#000000"/><circle cx="812.0" cy="454.32386440677965" r="1.8" fill="#000000"/><circle cx="834.5762711864406" cy="454.32386440677965" r="1.8" fill="#000000"/><circle cx="857.1525423728814" cy="454.32386440677965" r="1.8" fill="#000000"/><circle cx="778.1355932203389" cy="473.8749152542373" r="1.8" fill="#000000"/><circle cx="823.2881355932203" cy="473.8749152542373" r="1.8" fill="#000000"/><path d="M774.0258167128014 361.9836414555197 Q758.4277041629357 383.1432490930411 747.7162825678123 407.1241511704984" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><path d="M828.0391716270586 377.9896720617115 Q787.9948934267504 389.8704723611897 751.8390977645347 410.73102577961964" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><path d="M850.410705105714 414.3342773524231 Q801.70468883189 408.3299455769316 752.9986725580661 414.0943825315645" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><path d="M752.7500181017601 428.58025258531563 Q751.1608168564674 425.43305613068713 749.3054234859335 422.43955027954655" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><path d="M784.871127313762 449.2727437802136 Q769.7174591589776 432.97836662060195 751.5601045203612 420.1524496039832" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><path d="M796.6592506617753 468.4144828689924 Q776.5786261498713 441.99448757887257 751.1122641215782 420.75707265479275" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><path d="M840.4707801726499 469.73380525514426 Q799.5269749365698 438.81010313882456 752.3945064307261 418.6057946768296" fill="none" stroke="#7AA1C4" stroke-width="1.1" marker-end="url(#attention)"/><circle cx="778.1355932203389" cy="356.56610169491523" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/><circle cx="834.5762711864406" cy="376.1171525423729" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/><circle cx="744.271186440678" cy="415.2217627118644" r="7" fill="#D98238" stroke="white" stroke-width="1"/><circle cx="857.1525423728814" cy="415.2217627118644" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/><circle cx="755.5593220338983" cy="434.772813559322" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/><circle cx="789.4237288135594" cy="454.32386440677965" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/><circle cx="800.7118644067797" cy="473.8749152542373" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/><circle cx="845.8644067796611" cy="473.8749152542373" r="5.8" fill="#3379B7" stroke="white" stroke-width="1"/>"""
-    parts.append(f'<g transform="translate({dx:.3f}, {dy:.3f})">{verbatim_interior}</g>')
+        # Trim along the endpoint tangents to keep both ends clear of the nodes.
+        start_scale = (source_r + 1.5) / math.hypot(qx - sx, qy - sy)
+        end_scale = (target_r + 2.5) / math.hypot(qx - tx, qy - ty)
+        x1, y1 = sx + (qx - sx) * start_scale, sy + (qy - sy) * start_scale
+        x2, y2 = tx + (qx - tx) * end_scale, ty + (qy - ty) * end_scale
+        parts.append(
+            f'<path d="M{x1:.2f} {y1:.2f} Q{qx:.2f} {qy:.2f} {x2:.2f} {y2:.2f}" '
+            f'fill="none" stroke="#7AA1C4" stroke-width="1.2" marker-end="url(#attention)"/>'
+        )
+
+    for idx, (px, py, _) in enumerate(plants):
+        is_target = idx == TARGET_PLANT_IDX
+        radius, fill, stroke_width = (target_r, "#D98238", 1.2) if is_target else (source_r, "#3379B7", 1.0)
+        parts.append(
+            f'<circle cx="{px:.2f}" cy="{py:.2f}" r="{radius:.1f}" '
+            f'fill="{fill}" stroke="#FFFFFF" stroke-width="{stroke_width:.1f}"/>'
+        )
 
     return "\n".join(parts)
 
 
-def draw_spatial_coefficients_v2(cx: float, cy: float, pitch: float = 23.8) -> str:
-    """Original black dots + uniform orange-ringed c_1..c_8 circles + outer regular hexagon border."""
-    pts = hex_lattice_37(cx, cy, pitch)
-    parts: list[str] = []
-
-    # Outer regular hexagon border (kept per user request #3)
-    poly = hex_boundary_polygon(cx, cy, pitch * 3.76)
-    parts.append(
-        f'<polygon points="{poly}" fill="#FFFFFF" fill-opacity="0.86" '
-        f'stroke="#E2D7CE" stroke-width="1.05" stroke-linejoin="round"/>'
-    )
-
-    active_map = {site: k + 1 for k, site in enumerate(ACTIVE_8_INDICES)}
-    for idx, (px, py) in enumerate(pts):
-        if idx not in active_map:
-            parts.append(f'<circle cx="{px:.2f}" cy="{py:.2f}" r="1.8" fill="#000000"/>')
-
-    for site, num in active_map.items():
-        px, py = pts[site]
+def draw_spatial_coefficients_v2(cx: float, cy: float) -> str:
+    """Draw the spatial coefficients at their corresponding plant positions."""
+    axes, plants = draw_plant_axes(cx, cy, "#E2D7CE")
+    parts = [axes]
+    for num, (px, py, _) in enumerate(plants, start=1):
         parts.append(
             f'<circle cx="{px:.2f}" cy="{py:.2f}" r="11.2" fill="#FFF4E8" stroke="#D98238" stroke-width="1.45"/>'
         )
@@ -472,6 +528,63 @@ def draw_multiply_glyph(cx: float, cy: float, half: float, color: str, sw: float
         f'<line x1="{cx + half:.2f}" y1="{cy - half:.2f}" x2="{cx - half:.2f}" y2="{cy + half:.2f}" '
         f'stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="round"/>'
     )
+
+
+def draw_signal_processing_card(x=1052, y=626, w=140, h=96) -> str:
+    return f"""<g>
+<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="9" fill="#FFFFFF"
+      stroke="#C3DDD3" stroke-width="1.1" filter="url(#cardShadow)"/>
+<g transform="translate({x} {y}) scale({w / 140:g} {h / 96:g})">
+  <rect x="46" y="14" width="48" height="69" fill="#E3F4EC"/>
+  <path d="M 46 14 V 83 M 94 14 V 83" fill="none" stroke="#7CC0A3"
+        stroke-width="0.9" stroke-dasharray="2.5 2.5"/>
+  <path d="M 12 12 V 84 H 128" fill="none" stroke="#7C92A4" stroke-width="1.1"/>
+  <path d="M 16 78 L 19 72 22 73 25 56 28 51 31 37 34 39 36 31
+           39 26 42 35 45 29 48 37 51 24 54 32 57 27 60 36 63 29 66 25
+           69 34 72 28 75 36 78 30 81 24 84 33 87 27 90 36 93 26 96 34 99 28
+           102 36 104 30 107 38 110 40 113 57 116 61 119 73 122 72 124 78"
+        fill="none" stroke="#B6C6D4" stroke-width="1.05"/>
+  <path d="M 16 76 C 26 76 26 31 36 31 H 104 C 114 31 114 76 124 76"
+        fill="none" stroke="#177057" stroke-width="1.9" stroke-linecap="round"/>
+</g>
+<text x="{x + w / 2:g}" y="{y + h + 32}" text-anchor="middle" font-size="15.5"
+      font-weight="700" fill="{PALETTE["ink_primary"]}">Signal processing</text>
+</g>"""
+
+
+def draw_cross_validation_card(x=1236, y=626, w=140, h=96) -> str:
+    train_color = "#2A6DA3"
+    val_color = "#8FBCE0"
+    test_color = "#D98238"
+    parts = [
+        '<g>',
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="9" fill="#FFFFFF" '
+        f'stroke="#C8D6E6" stroke-width="1.1" filter="url(#cardShadow)"/>',
+        f'<g transform="translate({x} {y}) scale({w / 140:g} {h / 96:g})">',
+    ]
+    for row in range(5):
+        colors = [train_color] * 5
+        colors[row] = test_color
+        colors[(row + 1) % 5] = val_color
+        for column, color in enumerate(colors):
+            parts.append(
+                f'<rect x="{13 + column * 23.4:g}" y="{10 + row * 13.2:g}" '
+                f'width="20.4" height="9" rx="2.2" fill="{color}"/>'
+            )
+
+    for legend_x, color, label in ((16, train_color, "Train"), (57, val_color, "Val"), (94, test_color, "Test")):
+        parts.extend([
+            f'<rect x="{legend_x}" y="82.75" width="6.5" height="6.5" rx="1.5" fill="{color}"/>',
+            f'<text x="{legend_x + 9.5:g}" y="86" dominant-baseline="central" '
+            f'font-size="9.5" font-weight="600" fill="{PALETTE["ink_secondary"]}">{label}</text>',
+        ])
+    parts.extend([
+        '</g>',
+        f'<text x="{x + w / 2:g}" y="{y + h + 32}" text-anchor="middle" font-size="15.5" font-weight="700" '
+        f'fill="{PALETTE["ink_primary"]}">Cross-validation</text>',
+        '</g>',
+    ])
+    return "\n".join(parts)
 
 
 # =============================================================================
@@ -605,7 +718,7 @@ def build_svg(embed_images: bool = False) -> str:
         f'<rect x="346" y="66" width="322" height="134" rx="10" fill="#FFFFFF" '
         f'stroke="#D2E0EC" stroke-width="1.05" filter="url(#cardShadow)"/>',
         f'<image id="single_plant" data-replaceable="true" x="352" y="70" width="310" height="126" '
-        f'preserveAspectRatio="xMidYMid meet" clip-path="url(#clip-single_plant)" href="{img_href("single_plant.jpg")}"/>',
+        f'preserveAspectRatio="xMidYMid meet" clip-path="url(#clip-single_plant)" href="{img_href("single_plant.png")}"/>',
         f'<text x="507" y="222" text-anchor="middle" font-size="14.8" font-weight="600" '
         f'fill="{PALETTE["ink_primary"]}">Rigid stem + flexible blades</text>',
 
@@ -650,49 +763,49 @@ def build_svg(embed_images: bool = False) -> str:
         # =====================================================================
         # ROW 2: Spatial correction from plant interactions
         # =====================================================================
-        # 2A. Configuration (original dot colors + outer hex border)
-        draw_hex_configuration_orig_with_border(430, ROW2_CY, 23.8, MAIN_CONFIG, node_r=5.0, line_w=0.88),
-        f'<text x="430" y="518" text-anchor="middle" font-size="15" font-weight="600" '
+        # 2A. Configuration
+        draw_scatter_configuration(446, ROW2_CY),
+        f'<text x="446" y="518" text-anchor="middle" font-size="15" font-weight="600" '
         f'fill="{PALETTE["ink_primary"]}">Configuration</text>',
 
-        f'<path d="M 526 {ROW2_CY:.0f} H 562" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
+        f'<path d="M 554 {ROW2_CY:.0f} H 586" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
         f'stroke-linecap="round" marker-end="url(#arrMain)"/>',
 
         # 2B. Inputs
-        draw_token_column(585, 311, "x", "input"),
-        f'<text x="585" y="518" text-anchor="middle" font-size="15" font-weight="600" '
+        draw_token_column(606, 311, "x", "input"),
+        f'<text x="606" y="518" text-anchor="middle" font-size="15" font-weight="600" '
         f'fill="{PALETTE["ink_primary"]}">Inputs</text>',
 
-        f'<path d="M 608 {ROW2_CY:.0f} H 650" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
+        f'<path d="M 627 {ROW2_CY:.0f} H 659" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
         f'stroke-linecap="round" marker-end="url(#arrMain)"/>',
 
-        # 2C. Spatial Transformer (stacked layers + outer hex border + original internal arrows/dots)
-        draw_spatial_transformer_v2(660, 306, 278, 184),
-        f'<text x="799" y="518" text-anchor="middle" font-size="14.8" font-weight="600" '
+        # 2C. Spatial Transformer
+        draw_spatial_transformer_v2(668, 305, 250, 186),
+        f'<text x="793" y="518" text-anchor="middle" font-size="14.8" font-weight="600" '
         f'fill="{PALETTE["ink_primary"]}">Aggregate spatial information</text>',
 
-        f'<path d="M 951 {ROW2_CY:.0f} H 991" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
+        f'<path d="M 931 {ROW2_CY:.0f} H 963" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
         f'stroke-linecap="round" marker-end="url(#arrMain)"/>',
 
-        # 2D. Spatial coefficients (original uniform orange rings & black dots + outer hex border)
-        draw_spatial_coefficients_v2(1090, ROW2_CY, 23.8),
-        f'<text x="1090" y="518" text-anchor="middle" font-size="15" font-weight="600" '
+        # 2D. Spatial coefficients
+        draw_spatial_coefficients_v2(1072, ROW2_CY),
+        f'<text x="1072" y="518" text-anchor="middle" font-size="15" font-weight="600" '
         f'fill="{PALETTE["ink_primary"]}">Spatial coefficients</text>',
 
-        f'<path d="M 1188 {ROW2_CY:.0f} H 1232" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
+        f'<path d="M 1180 {ROW2_CY:.0f} H 1212" fill="none" stroke="{PALETTE["arrow_main"]}" stroke-width="1.55" '
         f'stroke-linecap="round" marker-end="url(#arrMain)"/>',
 
         # 2E. Outputs
-        draw_token_column(1256, 311, "c", "output"),
-        f'<text x="1256" y="518" text-anchor="middle" font-size="15" font-weight="600" '
+        draw_token_column(1232, 311, "c", "output"),
+        f'<text x="1232" y="518" text-anchor="middle" font-size="15" font-weight="600" '
         f'fill="{PALETTE["ink_primary"]}">Outputs</text>',
 
         # Arrow 2E -> Multiply node with crisp c_i > 0
-        f'<path d="M 1282 {ROW2_CY:.0f} H {AXIS_X - 35:.0f}" fill="none" stroke="{PALETTE["arrow_main"]}" '
+        f'<path d="M 1254 {ROW2_CY:.0f} H {AXIS_X - 35:.0f}" fill="none" stroke="{PALETTE["arrow_main"]}" '
         f'stroke-width="1.6" stroke-linecap="round" marker-end="url(#arrMain)"/>',
-        f'<rect x="1352" y="366" width="76" height="27" rx="13.5" fill="{PALETTE["coeff_soft"]}" '
+        f'<rect x="1338" y="366" width="76" height="27" rx="13.5" fill="{PALETTE["coeff_soft"]}" '
         f'stroke="{PALETTE["coeff_bd"]}" stroke-width="1.05"/>',
-        f'<text x="1390" y="384.5" text-anchor="middle" font-family="{FONT_MATH}" font-size="17" '
+        f'<text x="1376" y="384.5" text-anchor="middle" font-family="{FONT_MATH}" font-size="17" '
         f'fill="{PALETTE["coeff_dark"]}">'
         f'<tspan font-style="italic">c</tspan><tspan dy="3" font-size="11.5" font-style="italic">i</tspan>'
         f'<tspan dy="-3" font-family="{FONT_SANS}" font-size="15" font-weight="600"> &gt; 0</tspan></text>',
@@ -740,39 +853,15 @@ def build_svg(embed_images: bool = False) -> str:
         f'<tspan font-family="{FONT_MATH}" font-style="italic" font-size="15.5" fill="{PALETTE["ink_primary"]}">U</tspan>'
         f' = 0.2, 0.3, 0.4 m/s</text>',
 
-        # Arrow: 3 inflow speeds -> Pipeline step 1
-        f'<path d="M 1011 {ROW3_CY:.0f} H 1028 Q 1036 {ROW3_CY:.0f} 1036 {ROW3_CY - 8:.0f} '
-        f'V 642 Q 1036 634 1044 634 H 1057" fill="none" stroke="{PALETTE["arrow_exp"]}" '
-        f'stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrExp)"/>',
-
-        # 3D. Data processing pipeline
-        f'<rect x="1064" y="614" width="312" height="40" rx="7" fill="#FFFFFF" '
-        f'stroke="#C3DDD3" stroke-width="1.1" filter="url(#cardShadow)"/>',
-        f'<g clip-path="url(#clip-step1)"><rect x="1064" y="614" width="5" height="40" fill="{PALETTE["exp_dark"]}"/></g>',
-        f'<text x="1222" y="639" text-anchor="middle" font-size="14" font-weight="600" '
-        f'fill="{PALETTE["ink_primary"]}">Process data and average paired runs</text>',
-
-        f'<path d="M 1220 656 V 670" fill="none" stroke="{PALETTE["arrow_exp"]}" stroke-width="1.5" '
-        f'stroke-linecap="round" marker-end="url(#arrExp)"/>',
-
-        f'<rect x="1064" y="675" width="312" height="40" rx="7" fill="#FFFFFF" '
-        f'stroke="#C4D7E8" stroke-width="1.1" filter="url(#cardShadow)"/>',
-        f'<g clip-path="url(#clip-step2)"><rect x="1064" y="675" width="5" height="40" fill="{PALETTE["phys_mid"]}"/></g>',
-        f'<text x="1222" y="700" text-anchor="middle" font-size="14" font-weight="600" '
-        f'fill="{PALETTE["ink_primary"]}">Build dataset (287 conditions)</text>',
-
-        f'<path d="M 1220 717 V 731" fill="none" stroke="{PALETTE["arrow_exp"]}" stroke-width="1.5" '
-        f'stroke-linecap="round" marker-end="url(#arrExp)"/>',
-
-        f'<rect x="1064" y="736" width="312" height="40" rx="7" fill="#FFFFFF" '
-        f'stroke="#D2CBE6" stroke-width="1.1" filter="url(#cardShadow)"/>',
-        f'<g clip-path="url(#clip-step3)"><rect x="1064" y="736" width="5" height="40" fill="{PALETTE["trans_mid"]}"/></g>',
-        f'<text x="1222" y="761" text-anchor="middle" font-size="14" font-weight="600" '
-        f'fill="{PALETTE["ink_primary"]}">Split into training, validation and test sets</text>',
-
-        f'<path d="M 1378 756 H 1390 Q 1397 756 1397 749 V 710 Q 1397 703 1404 703 H 1412" '
-        f'fill="none" stroke="{PALETTE["arrow_exp"]}" stroke-width="1.55" '
-        f'stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrExp)"/>',
+        # 3D. Signal processing and cross-validation
+        f'<path d="M 1010 {ROW3_CY:.0f} H 1044" fill="none" stroke="{PALETTE["arrow_exp"]}" '
+        f'stroke-width="1.55" stroke-linecap="round" marker-end="url(#arrExp)"/>',
+        draw_signal_processing_card(),
+        f'<path d="M 1198 {ROW3_CY:.0f} H 1228" fill="none" stroke="{PALETTE["arrow_exp"]}" '
+        f'stroke-width="1.55" stroke-linecap="round" marker-end="url(#arrExp)"/>',
+        draw_cross_validation_card(),
+        f'<path d="M 1382 {ROW3_CY:.0f} H 1410" fill="none" stroke="{PALETTE["arrow_exp"]}" '
+        f'stroke-width="1.55" stroke-linecap="round" marker-end="url(#arrExp)"/>',
 
         # 3E. Compare F_hat and F (Loss card)
         f'<rect x="1416" y="626" width="234" height="148" rx="10" fill="{PALETTE["loss_bg"]}" '
