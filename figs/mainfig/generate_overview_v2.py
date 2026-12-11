@@ -377,7 +377,7 @@ def draw_token_column(cx: float, y_top: float, symbol: str, kind: str) -> str:
         ("dots", y_top + 87.5),
         ("i", y_top + 104.5),
         ("dots", y_top + 136.0),
-        ("n", y_top + 153.0),
+        ("N", y_top + 153.0),
     ]
     parts: list[str] = []
     for sub, y0 in slots:
@@ -392,7 +392,7 @@ def draw_token_column(cx: float, y_top: float, symbol: str, kind: str) -> str:
             f'<rect x="{rx:.1f}" y="{y0:.1f}" width="{box_w:.1f}" height="{box_h:.1f}" rx="4.5" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.35"/>'
         )
-        sub_style = 'font-style="italic"' if sub in ("i", "n") else 'font-style="normal"'
+        sub_style = 'font-style="italic"' if sub in ("i", "N") else 'font-style="normal"'
         parts.append(
             f'<text x="{cx:.1f}" y="{y0 + 15.6:.1f}" text-anchor="middle" fill="{PALETTE["ink_primary"]}" '
             f'font-family="{FONT_MATH}" font-size="15.8">'
@@ -606,7 +606,7 @@ def build_svg(embed_images: bool = False) -> str:
         x=766, y=111, target_w=294, target_h=34, fontsize=19, color=PALETTE["ink_primary"],
     )
     eq_ref = render_math_svg(
-        r"$\left[F_1^{\mathrm{iso}},\, F_2^{\mathrm{iso}},\, \ldots,\, F_n^{\mathrm{iso}}\right]$",
+        r"$\left[F_1^{\mathrm{iso}},\, F_2^{\mathrm{iso}},\, \ldots,\, F_N^{\mathrm{iso}}\right]$",
         x=1182, y=111, target_w=270, target_h=34, fontsize=19, color=PALETTE["ink_primary"],
     )
     eq_fhat = render_math_svg(
@@ -622,7 +622,7 @@ def build_svg(embed_images: bool = False) -> str:
         x=1588, y=633.2, target_w=17, target_h=17.5, fontsize=16.5, color="#6B470D",
     )
     eq_loss = render_math_svg(
-        r"$L = \frac{1}{B}\sum_{b=1}^{B}\left[\frac{\hat{F}_b - F_b}{\max(|F_b|,\,\varepsilon_{\mathrm{tr}})}\right]^2$",
+        r"$\mathcal{L} = \frac{1}{B}\sum_{m=1}^{B}\left[\frac{\hat{F}_m - F_m}{\max(|F_m|,\,\varepsilon_{\mathrm{tr}})}\right]^2$",
         x=1427, y=674, target_w=212, target_h=82, fontsize=18, color=PALETTE["ink_primary"],
     )
 

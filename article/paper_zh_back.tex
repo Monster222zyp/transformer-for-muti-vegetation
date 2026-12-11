@@ -191,7 +191,7 @@
       +\boldsymbol\beta(\mathbf g),
   \label{eq:method-film}
 \end{equation}
-网络对 \(\mathbf g\) 设置独立的线性投影，分别为归一化特征与下文两个值向量分支生成专属缩放因子 \(\boldsymbol\gamma(\mathbf g)\) 与偏移量 \(\boldsymbol\beta(\mathbf g)\)，使全局流态直接调制节点响应与空间消息传递的幅度及偏置。各线性投影层均采用零初始化，使训练初期 FiLM 退化为恒等映射。
+其中 \(\mathbf z\) 为待调制特征向量，\(\odot\) 表示逐元素相乘；网络对 \(\mathbf g\) 设置独立的线性投影，分别为归一化特征与下文两个值向量分支生成专属缩放因子 \(\boldsymbol\gamma(\mathbf g)\) 与偏移量 \(\boldsymbol\beta(\mathbf g)\)，使全局流态直接调制节点响应与空间消息传递的幅度及偏置。各线性投影层均采用零初始化，使训练初期 FiLM 退化为恒等映射。
 
 % 图中部双路空间几何编码与软方向掩码：先阐明两个层面的几何问题，再直接引出双路编码与软方向掩码方案。
 \emph{双路空间几何编码与软方向掩码。}
@@ -201,20 +201,20 @@
 
 在恒定水流中，株间水动力相互作用具有显著的方向不对称性：上游植株会在其后方形成低速尾流区，通过尾流遮蔽强烈影响下游植株的受力；相比之下，下游植株对上游植株的影响要弱得多。若直接采用无方向约束的全连接自注意力，模型容易混入来自远下游的冗余关联，因此需要引入方向掩码以嵌入顺流向的主导因果先验。然而，下游植株对上游的影响并非为零——在不可压缩流场中，紧邻下游的植株仍会通过局部壅水与绕流偏转对上游邻株产生近场逆流反馈，且该效应随下游距离增大迅速衰减。若采用硬方向掩码将所有下游植株的注意力权重强行置零，会彻底截断这部分近场反馈。为此，本文采用基于 ReLU 的软方向掩码：规定 \(x\) 越大越靠近上游，记源植株 \(j\) 相对目标植株 \(i\) 的顺流向下游偏移量为 \(d_{ij}=x_i-x_j\)，构造非负方向惩罚项
 \begin{equation}
-  \phi_{ij}=\operatorname{ReLU}(d_{ij}-\delta_x)=\max(0,\,x_i-x_j-\delta_x),
+  \xi_{ij}=\operatorname{ReLU}(d_{ij}-\delta_x)=\max(0,\,x_i-x_j-\delta_x),
   \label{eq:method-directional-penalty}
 \end{equation}
-其中微小数值容差 \(\delta_x\) 用以涵盖同横断面植株。在注意力对数得分中按强度系数 \(\lambda_{\mathrm{dir}}\) 扣除该惩罚项，并在全群体 \(N\) 株植株上归一化得到注意力权重 \(a_{ij}\)：
+其中微小数值容差 \(\delta_x\) 用以涵盖同横断面植株。在注意力对数得分 \(e_{ij}\) 中按强度系数 \(\lambda_{\mathrm{dir}}\) 扣除该惩罚项，并在全群体 \(N\) 株植株上归一化得到注意力权重 \(a_{ij}\)：
 \begin{equation}
   \begin{aligned}
     e_{ij}&=\frac{(R_i\mathbf q_i)^\top(R_j\mathbf k_j)}{\sqrt{d_h}}
-            -\lambda_{\mathrm{dir}}\phi_{ij},\\
+            -\lambda_{\mathrm{dir}}\xi_{ij},\\
     a_{ij}&=\frac{\exp(e_{ij})}{\sum_{k=1}^{N}\exp(e_{ik})},
             \qquad j=1,\ldots,N .
   \end{aligned}
   \label{eq:method-attention}
 \end{equation}
-由此，当源植株位于上游、同横断面或为自身（\(x_i-x_j\le\delta_x\)）时，\(\phi_{ij}=0\)，上游尾流遮蔽与横向阻塞耦合不受衰减；当源植株位于下游（\(x_i-x_j>\delta_x\)）时，Softmax 映射将线性惩罚转化为随下游距离指数衰减的权重因子，在抑制远下游冗余干扰的同时保留紧邻下游的近场逆流反馈。
+由此，当源植株位于上游、同横断面或为自身（\(x_i-x_j\le\delta_x\)）时，\(\xi_{ij}=0\)，上游尾流遮蔽与横向阻塞耦合不受衰减；当源植株位于下游（\(x_i-x_j>\delta_x\)）时，Softmax 映射将线性惩罚转化为随下游距离指数衰减的权重因子，在抑制远下游冗余干扰的同时保留紧邻下游的近场逆流反馈。
 
 % 图中部下支路：普通值表征来源植株，相对值表征一对植株的位移；两者按同一权重汇总。
 在消息传递环节，除源植株自身特征投影得到的值向量 \(\mathbf v_j\) 外，每个源植株 \(j\) 还向目标植株 \(i\) 传递显式编码二者相对几何位置的关系向量 \(\mathbf r_{ij}\)~\citep{shaw2018relative}。记相对位移 \(\Delta\mathbf p_{ij}=\mathbf p_j-\mathbf p_i\)，将其构造为物理意义明确的三元组 \((\Delta x_{ij},|\Delta y_{ij}|,\|\Delta\mathbf p_{ij}\|_2)\)：其中有符号顺流向位移 \(\Delta x_{ij}\) 区分上下游顺序与尾流沿程衰减距离，取绝对值的横向间距 \(|\Delta y_{ij}|\) 显式嵌入流场横向左右对称先验，欧氏中心距 \(\|\Delta\mathbf p_{ij}\|_2\) 刻画近场空间衰减尺度。该三元组经相对几何编码 MLP 映射为 \(D\) 维特征并均分至 \(n_h\) 个注意力头；以波浪号表示各自施加 FiLM 调制后的向量，单个注意力头聚合得到的消息为
@@ -249,11 +249,11 @@
 流速变化时，刚性茎秆的迎流投影面积 \(dH\) 保持恒定；对于柔性叶片，模型在每列中选取单片代表性叶片，将其简化为根部固支、叶尖自由的 Euler--Bernoulli 悬臂梁以求解稳态弯曲构型。记 \(s\) 为沿叶片自叶根起算的弧长坐标，\(\psi_k(s)\) 为第 \(k\) 列叶片在 \(s\) 处与来流的夹角，则局部法向流速分量为 \(u_{\perp,k}(s)=U\sin\psi_k(s)\)。求解器从初始安装方位角出发，依据抗弯刚度 \(EI_i\) 迭代更新水动力载荷与梁弯曲形态，直至在给定流速下达到流固平衡。
 
 % 原论文以投影面积和端角近似整列受力；明确本文参考力实际采用的沿叶片积分写法。
-\citet{zhu2026drag} 采用投影面积 \(b\int_0^{L_b}|\sin\psi_k(s)|\,\mathrm ds\) 结合叶尖角经验阻力系数估算叶片受力；但在多方位角旋转工况下，三列叶片相对来流的夹角与弯曲构型差异显著，经验阻力系数易引入近似偏差。为此，本文直接沿稳态叶片构型对分布法向载荷积分以更自洽地刻画任意方位角下的弯曲受力：记水的密度为 \(\rho\)，叶片阻力系数为 \(C_b\)，则第 \(k\) 列叶片的单位长度有符号载荷 \(q_k(s)\) 及无遮蔽总受力 \(D_k\) 分别为
+\citet{zhu2026drag} 采用投影面积 \(b\int_0^{L_b}|\sin\psi_k(s)|\,\mathrm ds\) 结合叶尖角经验阻力系数估算叶片受力；但在多方位角旋转工况下，三列叶片相对来流的夹角与弯曲构型差异显著，经验阻力系数易引入近似偏差。为此，本文直接沿稳态叶片构型对分布法向载荷积分以更自洽地刻画任意方位角下的弯曲受力：记水的密度为 \(\rho\)，叶片阻力系数为 \(C_b\)，则第 \(k\) 列叶片的单位长度有符号载荷 \(q_k(s)\) 及无遮蔽总受力 \(F_{b,k}\) 分别为
 \begin{equation}
   \begin{aligned}
     q_k(s) &= \tfrac12\rho C_b b\,u_{\perp,k}(s)|u_{\perp,k}(s)|,\\
-    D_k &= n_b\left|\int_0^{L_b}q_k(s)\,\mathrm ds\right|.
+    F_{b,k} &= n_b\left|\int_0^{L_b}q_k(s)\,\mathrm ds\right|.
   \end{aligned}
   \label{eq:isolated-blade-load}
 \end{equation}
@@ -262,7 +262,7 @@
 同株不同叶片列之间亦存在尾流遮蔽效应。计算中第 1、3 列保持无遮蔽受力（\(S_1=S_3=1\)），第 2 列则依据其与第 1 列叶尖角之差 \(\Delta\psi=|\psi_2(L_b)-\psi_1(L_b)|\) 引入遮蔽因子 \(S_2=0.4+0.6\min(\Delta\psi/120^\circ,1)\)：两列叶尖同向时遮蔽最强，夹角达 \(120^\circ\) 及以上时遮蔽消失。累加茎秆与 3 列叶片的阻力，即得单株时均孤立参考阻力：
 \begin{equation}
   F_i^{\mathrm{iso}}=\tfrac12\rho C_c d H U^2
-                      +\sum_{k=1}^{3} S_k D_k,
+                      +\sum_{k=1}^{3} S_k F_{b,k},
   \label{eq:method-isolated}
 \end{equation}
 其中 \(C_c\) 为茎秆阻力系数；本文取 \(C_b=2.0\)、\(C_c=1.2\)。
@@ -315,7 +315,7 @@
 \begin{figure*}[!t]
   \centering
   \includegraphics[width=\WideFigureWidth]{asserts/fig_configurations.pdf}% 图片路径相对于本文件；宽度使用文件开头的集中参数。
-  \caption{17 种植株构型的俯视示意图（\(\theta=0^\circ\) 基准方位），标示各构型的株数 \(N\)、空位、三类叶片抗弯刚度（\(EI_1\)--\(EI_3\)）、周向 \(120^\circ\) 均布的三列叶片；右下角小图标示六边形网格相邻孔位中心距 \(l_g=0.075\)~m，底部折线图给出各株数对应的构型数量。}% 图题置于图片下方。
+  \caption{17 种植株构型的俯视示意图（\(\theta=0^\circ\) 基准方位），标示各构型的株数 \(N\)、空位、三类叶片抗弯刚度（低、中、高刚度）、周向 \(120^\circ\) 均布的三列叶片；右下角小图标示六边形网格相邻孔位中心距 \(l_g=0.075\)~m，底部折线图给出各株数对应的构型数量。}% 图题置于图片下方。
   \label{fig:configurations}% 标签置于 caption 后，便于自动编号。
 \end{figure*}
 
@@ -364,14 +364,14 @@
 \label{sec:2-4-2}
 
 % 按四类误差源（记录截断、起停惯性与水面涌波、拖车高频振动、偶发尖峰与重复性异常）组织质量控制流程。
-拖曳水槽动态测力易受数据截断、起停惯性与水面涌波、拖车机械高频振动以及偶发尖峰脉冲等四类误差源干扰，本文据此构建四步分级信号处理流程（采用 5 阶 Butterworth 滤波，\(f_{\mathrm{cut}}=2\)~Hz，\(\alpha_{\mathrm{trim}}=10\%\)，其余参数见附录表~\ref{tab:equipment}）：
+拖曳水槽动态测力易受数据截断、起停惯性与水面涌波、拖车机械高频振动以及偶发尖峰脉冲等四类误差源干扰，本文据此构建四步分级信号处理流程（采用 5 阶 Butterworth 滤波，\(f_{\mathrm{cut}}=2\)~Hz，截尾比例 \(\alpha_{\mathrm{trim}}=10\%\)，其余参数见附录表~\ref{tab:equipment}）：
 \begin{enumerate}
   \item \textbf{记录完整性校验：}在截取分析时窗前校验全部 6 个通道采样值的数值有效性，整对剔除原始记录截断或无法覆盖目标稳态时窗的工况；
   \item \textbf{稳态时窗截取：}为规避起停加减速阶段的附加质量惯性力与水面过渡波动，仅截取匀速段中部的 2.5~s 稳态时窗；
   \item \textbf{零相位低通滤波：}针对拖车运行引入的高频机械振动与电学噪声，逐通道施加截止频率为 \(f_{\mathrm{cut}}\) 的 Butterworth 正反向零相位低通滤波，抑制高频噪声并避免相位偏移；
-  \item \textbf{截尾均值计算：}为消除局部偶发脉冲干扰，将每个通道稳态时窗内的 \(N_s\) 个滤波采样值升序排列并记为 \(v_{(r)}\)，首尾各剔除 \(k=\lfloor\alpha_{\mathrm{trim}}N_s\rfloor\) 个极值后计算截尾均值：
+  \item \textbf{截尾均值计算：}为消除局部偶发脉冲干扰，将每个通道稳态时窗内的 \(N_s\) 个滤波采样值升序排列并记为 \(v_{(l)}\)，首尾各剔除 \(n_{\mathrm{trim}}=\lfloor\alpha_{\mathrm{trim}}N_s\rfloor\) 个极值后计算截尾均值：
   \begin{equation}
-    \bar v_{\rm trim}=\frac{1}{N_s-2k}\sum_{r=k+1}^{N_s-k}v_{(r)}.
+    \bar v_{\rm trim}=\frac{1}{N_s-2n_{\mathrm{trim}}}\sum_{l=n_{\mathrm{trim}}+1}^{N_s-n_{\mathrm{trim}}}v_{(l)}.
     \label{eq:method-trim}
   \end{equation}
 \end{enumerate}
@@ -384,14 +384,14 @@
 \end{equation}
 
 % 分清传感器坐标转换、重复性筛选和植株坐标旋转三个不同步骤。
-其中有符号分量 \(F_{X0}\) 即为该次拖曳的顺流向阻力。
+其中有符号分量 \(F_{X0}\) 即为该次拖曳的顺流向阻力，\(F_{Y0}\) 为横流向水平力分量。
 
 记同一工况两次完整拖曳的顺流向阻力为 \(F_1,F_2\)，以对称相对差异评估试验重复性：
 \begin{equation}
   r_{\rm pair}=\frac{2|F_1-F_2|}{|F_1|+|F_2|}\times100\%.
   \label{eq:method-repeatability}
 \end{equation}
-保留满足 \(r_{\rm pair}\le r_{\max}\) 的配对工况（筛选阈值 \(r_{\max}=15\%\)），以其算术均值 \(F=(F_1+F_2)/2\) 作为实测阻力标签，并以样本标准差 \(s=|F_1-F_2|/\sqrt2\) 表征测量重复性。
+保留满足 \(r_{\rm pair}\le r_{\max}\) 的配对工况（筛选阈值 \(r_{\max}=15\%\)），以其算术均值 \(F=(F_1+F_2)/2\) 作为实测阻力标签，并以样本标准差 \(s_{\mathrm{pair}}=|F_1-F_2|/\sqrt2\) 表征测量重复性。
 
 最后将各保留工况的实测阻力与拖曳速度、各株坐标及抗弯刚度关联入库。由于六边形网格具备 \(60^\circ\) 旋转对称性，各株的无量纲格点坐标可直接按式~\eqref{eq:force-rotation} 中的同一方位角 \(\theta\) 旋转读取，单株抗弯刚度随其安装位置同步转动。
 
@@ -432,15 +432,15 @@
 % 相对误差按工况等权计算；分母下限由本折训练样本决定。
 不同拖曳速度与群体规模下的阻力跨度较大，相同的绝对残差在低载荷与高载荷工况中的相对意义截然不同。为此，本文空间 Transformer 及其各消融变体均采用带分母下限保护的均方相对误差作为训练损失：
 
-% 相对误差损失：B为批大小，F_b为实测总力，epsilon_tr为训练子集确定的分母下限。
+% 相对误差损失：B为批大小，F_m为实测总力，epsilon_tr为训练子集确定的分母下限。
 \begin{equation}
   \label{eq:training-loss}
-  \mathcal L=\frac1B\sum_{b=1}^{B}
-\left[\frac{\widehat F_b-F_b}{\max(|F_b|,\varepsilon_{\mathrm{tr}})}\right]^2.
+  \mathcal L=\frac1B\sum_{m=1}^{B}
+\left[\frac{\widehat F_m-F_m}{\max(|F_m|,\varepsilon_{\mathrm{tr}})}\right]^2.
 \end{equation}
 
 % 分母下限同时用于训练和选择检查点，独立的测试指标使用原始预测。
-其中，\(B\) 为批大小，\(F_b\) 为工况 \(b\) 两次配对拖曳的实测阻力均值；分母下限 \(\varepsilon_{\rm tr}\) 由当前折训练集正阻力的第 5 百分位数确定（定义见附录表~\ref{tab:training}），既保证高载荷工况按相对误差等权优化，又防止小阻力样本放大绝对误差的梯度权重。验证损失沿用同一 \(\varepsilon_{\rm tr}\)，而测试阶段各项误差指标均直接基于以牛顿为单位的原始预测值计算。
+其中，\(B\) 为批大小，\(F_m\) 与 \(\widehat F_m\) 分别为工况 \(m\) 两次配对拖曳的实测阻力均值与预测阻力；分母下限 \(\varepsilon_{\rm tr}\) 由当前折训练集正阻力的第 5 百分位数确定（定义见附录表~\ref{tab:training}），既保证高载荷工况按相对误差等权优化，又防止小阻力样本放大绝对误差的梯度权重。验证损失沿用同一 \(\varepsilon_{\rm tr}\)，而测试阶段各项误差指标均直接基于以牛顿为单位的原始预测值计算。
 
 \subsubsection{优化与数据增强}
 \label{sec:2-2-2}
@@ -461,7 +461,18 @@
 \end{enumerate}
 汇总 \(K\) 折留出折预测后，全部 \(M\) 个工况均获得严格的样本外预测值。
 
-模型预测性能采用平均绝对误差（MAE）、均方根误差（RMSE）、平均绝对百分比误差（MAPE）、对称平均绝对百分比误差（sMAPE）和决定系数 \(R^2\) 进行定量评价，并辅以有符号相对误差判别高估或低估倾向；上述指标既在汇总测试工况上整体计算，也按拖曳速度分档统计。
+记第 \(m\) 个测试工况的实测阻力与预测阻力分别为 \(F_m\) 和 \(\widehat F_m\)，\(\bar F=\tfrac{1}{M}\sum_{m=1}^{M}F_m\) 为实测阻力均值。模型预测性能采用平均绝对误差（MAE）、均方根误差（RMSE）、平均绝对百分比误差（MAPE）、对称平均绝对百分比误差（sMAPE）和决定系数 \(R^2\) 进行定量评价：
+\begin{equation}
+  \begin{aligned}
+    \mathrm{MAE} &= \frac{1}{M}\sum_{m=1}^{M}\bigl|\widehat F_m-F_m\bigr|,\\
+    \mathrm{RMSE} &= \sqrt{\frac{1}{M}\sum_{m=1}^{M}\bigl(\widehat F_m-F_m\bigr)^2},\\
+    \mathrm{MAPE} &= \frac{100\%}{M}\sum_{m=1}^{M}\frac{\bigl|\widehat F_m-F_m\bigr|}{F_m},\\
+    \mathrm{sMAPE} &= \frac{100\%}{M}\sum_{m=1}^{M}\frac{2\bigl|\widehat F_m-F_m\bigr|}{|F_m|+|\widehat F_m|},\\
+    R^2 &= 1-\frac{\sum_{m=1}^{M}(\widehat F_m-F_m)^2}{\sum_{m=1}^{M}(F_m-\bar F)^2}.
+  \end{aligned}
+  \label{eq:method-metrics}
+\end{equation}
+同时辅以有符号相对误差 \(\tfrac{\widehat F_m-F_m}{F_m}\times100\%\) 判别高估或低估倾向；上述指标既在汇总测试工况上整体计算，也按拖曳速度分档统计。
 
 % 对照基线独立成节，包含物理基线与传统机器学习基线。
 \subsection{对照基线}
@@ -476,7 +487,7 @@
 \begin{equation}
 F_{\mathrm{rigid}}=\tfrac12\rho N d H C_{D,\mathrm{ref}}U_{\mathrm{ref}}^2,
 \end{equation}
-其中 \(NdH\) 为全部浸水茎秆的迎流面积之和，平面固相面积分数记为 \(\phi\)。Sonnenwald 模型~\citep{sonnenwald2019estimating}采用孔隙流速 \(U_p=U_b/(1-\phi)\)，阻力系数取
+其中 \(NdH\) 为全部浸水茎秆的迎流面积之和，\(U_{\mathrm{ref}}\) 与 \(C_{D,\mathrm{ref}}\) 分别为各模型对应的参考流速与阻力系数，平面固相面积分数记为 \(\phi\)。Sonnenwald 模型~\citep{sonnenwald2019estimating}采用孔隙流速 \(U_p=U_b/(1-\phi)\)，阻力系数取
 \begin{equation}
 C_{D,p}=2\left[\frac{6475d+32}{U_pd/\nu}+17d+3.2\phi+0.50\right],
 \end{equation}
@@ -488,9 +499,9 @@ f_s=\sqrt{1-\sqrt{d/S_x}},
 对应阻力系数为 \(C_{D,\mathrm{un}}=1+10(U_{\mathrm{un}}d/\nu)^{-2/3}\)。式中 \(S_x,S_y\) 分别为顺流向与横流向等效中心距；横向阻塞因子 \(f_b\) 随横向间距收窄而抬升参考流速，顺流向遮蔽因子 \(f_s\) 则随遮蔽增强而降低参考流速。3 种模型均以名义拖曳速度作 \(U_b\)，水运动黏度记为 \(\nu\)。
 
 % 用凸包面积与周长定义有限斑块面积；等效行列间距为本研究引入的几何近似。
-将理想阵列公式适配至有限不规则布局时，需先界定斑块的平面几何特征。对于前两种模型，将植株中心坐标换算为米并求其凸包，再将边界向外扩展半个网格间距 \(r=l_g/2\)；设非退化凸包面积与周长为 \(A_h,P_h\)，则扩展斑块面积及固相分数为
+将理想阵列公式适配至有限不规则布局时，需先界定斑块的平面几何特征。对于前两种模型，将植株中心坐标换算为米并求其凸包，再将边界向外扩展半个网格间距 \(r_g=l_g/2\)；设非退化凸包面积与周长为 \(A_h,P_h\)，则扩展斑块面积及固相分数为
 \begin{equation}
-  A_{\rm patch}=A_h+rP_h+\pi r^2,\qquad
+  A_{\rm patch}=A_h+r_gP_h+\pi r_g^2,\qquad
   \phi=\frac{N\pi d^2}{4 A_{\rm patch}}.
   \label{eq:method-patch}
 \end{equation}
@@ -588,7 +599,7 @@ f_s=\sqrt{1-\sqrt{d/S_x}},
 
 除规模与流速外，固定株数下的来流方位变化同样引发显著的方向性阻力差异。当群体布局与来流速度 \(U\) 固定时，旋转安装板可测得 6 个方位的阻力。为衡量方位变化引起的阻力差异，定义阻力极值比为给定一组方位下的最大阻力与最小阻力之比：
 \begin{equation}
-  r = \frac{F_{\max}}{F_{\min}}.
+  \kappa_F = \frac{F_{\max}}{F_{\min}}.
   \label{eq:orientation-ratio}
 \end{equation}
 针对同一布局在同一流速下的数据，表~\ref{tab:phys-orientation} 分别统计了四项极值比：全部 6 个方位的实测极值比、A 类三个方位的实测极值比、B 类三个方位的实测极值比，以及全部 6 个方位下孤立单株求和基准 \(F_{\mathrm{base}}\) 的极值比。由于三列叶片呈 \(120^\circ\) 对称，同一布局在六方位下只有 A、B 两类单株迎流姿态，因此 \(F_{\mathrm{base}}\) 仅有两个不同取值，其极值比即这两类姿态基准力之比，而在同属 A 类或 B 类的三个方位内恒为 1。表中各流速行为该流速下所有布局的平均值，末行“总平均”为全部布局与流速的总体平均值。
@@ -614,7 +625,12 @@ f_s=\sqrt{1-\sqrt{d/S_x}},
   \item \textbf{单株孤立阻力求和法严重高估且随阻力增大迅速发散：}该方法虽完整保留了单株刚柔重构与同株叶列遮蔽~\citep{zhu2026drag}，但忽略了株间尾流遮蔽，将群体内各株视为承受未受扰动来流，致使预测值大幅高于 1:1 线、决定系数跌至负值，且高载荷工况下的发散程度愈发剧烈。
 \end{enumerate}
 
-为进一步揭示刚性经验公式内在的“量级—趋势”两难悖论，定义各模型预测的群体干扰因子 \(\eta_{\mathrm{pred}}\)：对刚性阵列模型，将其预测阻力除以同雷诺数孤立圆柱阻力之和，记为刚性阵列干扰因子 \(\eta_{\mathrm{rigid}}\)；单株孤立求和法不计群体交互，恒有 \(\eta_{\mathrm{pred}}\equiv 1\)；本文则对应 \(\eta_{\mathrm{pred}}=\widehat F/F_{\mathrm{base}}\)。同时，下排子图采用 Pearson 相关系数 \(r\) 度量 \(\eta_{\mathrm{pred}}\) 与实测干扰因子 \(\eta_g\) 在全部工况间的线性相关程度（\(r>0\) 表示变化趋势同向，\(r<0\) 表示趋势相反），以区别于上排总阻力预测的决定系数 \(R^2\)。
+为进一步揭示刚性经验公式内在的“量级—趋势”两难悖论，定义各模型预测的群体干扰因子 \(\eta_{\mathrm{pred}}\)：对刚性阵列模型，将其预测阻力除以同雷诺数孤立圆柱阻力之和，记为刚性阵列干扰因子 \(\eta_{\mathrm{rigid}}=F_{\mathrm{rigid}}/\bigl(\tfrac{1}{2}\rho N d H C_{D,\mathrm{iso}}U^2\bigr)\)，其中孤立圆柱阻力系数 \(C_{D,\mathrm{iso}}=1+10(Ud/\nu)^{-2/3}\)；单株孤立求和法不计群体交互，恒有 \(\eta_{\mathrm{pred}}\equiv 1\)；本文则对应 \(\eta_{\mathrm{pred}}=\widehat F/F_{\mathrm{base}}\)。同时，下排子图采用 Pearson 相关系数 \(r\) 度量 \(\eta_{\mathrm{pred}}\) 与实测干扰因子 \(\eta_g\) 在全部 \(M\) 个工况间的线性相关程度（\(r>0\) 表示变化趋势同向，\(r<0\) 表示趋势相反），以区别于上排总阻力预测的决定系数 \(R^2\)：
+\begin{equation}
+  r=\frac{\sum_{m=1}^{M}(\eta_{\mathrm{pred},m}-\bar\eta_{\mathrm{pred}})(\eta_{g,m}-\bar\eta_g)}{\sqrt{\sum_{m=1}^{M}(\eta_{\mathrm{pred},m}-\bar\eta_{\mathrm{pred}})^2\,\sum_{m=1}^{M}(\eta_{g,m}-\bar\eta_g)^2}},
+  \label{eq:pearson-r}
+\end{equation}
+其中 \(\bar\eta_{\mathrm{pred}}\) 与 \(\bar\eta_g\) 分别为 \(\eta_{\mathrm{pred},m}\) 与 \(\eta_{g,m}\) 在全部工况上的均值。
 
 从图~\ref{fig:physical-baseline}(f)--(i) 可以清晰看出：Sonnenwald 与 Etminan 公式侧重刻画横向阻塞增阻，在所有工况下均预测净增阻（\(\eta_{\mathrm{rigid}}>1\)），其拟合趋势线向右下方倾斜，与实测 \(\eta_g\) 呈显著负相关——即群体越密实测遮蔽减阻越强，而两公式反而预测增阻越强，变化方向完全反号；只是这种错误的增阻效应恰好在数值上部分抵消了漏算的叶片阻力，才使 Sonnenwald 在上排总阻力图（图~\ref{fig:physical-baseline}(a)）中看似更接近 1:1 线。相反，兼顾顺流遮蔽的 Liu--Wang 公式（图~\ref{fig:physical-baseline}(h)）虽然给出了正确的净折减方向与正向趋势，却将漏算柔性叶片导致的量级低估彻底暴露出来，使总阻力预测反而进一步恶化、决定系数跌至负值（图~\ref{fig:physical-baseline}(c)）。单株求和法（图~\ref{fig:physical-baseline}(i)）则退化为水平线，完全丧失对群体空间交互的响应能力。
 
@@ -740,12 +756,12 @@ MLP & 0.774 & 0.444 & 0.648 & 23.11 & 24.06 & 0.298 & 0.884 & 1.141 & 46.40 & 45
     \midrule
     \multicolumn{3}{@{}l}{\textit{优化与训练}} \\
     -- & 优化器 & AdamW \\
-    \(\eta_0\) & 基础学习率 & \(3\times10^{-4}\) \\
+    \(\mathrm{lr}_0\) & 基础学习率 & \(3\times10^{-4}\) \\
     \(\lambda_w\) & 权重衰减 & \(10^{-4}\) \\
     \(B\) & 批大小 & 32 \\
     \(E_{\max}\) & 最大训练轮数 & 500 \\
     \(E_{\mathrm{pat}}\) & 提前停止耐心 & 100 轮 \\
-    \(T_{\mathrm{warm}}\) & 学习率预热步数 & \(\min(1000,\operatorname{round}(0.1T))\) \\
+    \(T_{\mathrm{warm}}\) & 学习率预热步数 & \(\min(1000,\operatorname{round}(0.1T))\)，\(T\) 为总优化步数 \\
     \(g_{\max}\) & 梯度范数裁剪上限 & 1 \\
     \(\varepsilon_{\mathrm{tr}}\) & 损失分母下限 & \(\max(10^{-8}\text{~N},Q_{0.05})\)，\(Q_{0.05}\) 为第 5 百分位数 \\
     \midrule
