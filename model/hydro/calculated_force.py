@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Mapping
 
 
@@ -17,7 +18,33 @@ LEGACY_CALCULATED_CONFIG_VERSION = 2  # 旧 checkpoint 仍使用全局 E，保�
 SUPPORTED_CALCULATED_CONFIG_VERSIONS = (LEGACY_CALCULATED_CONFIG_VERSION, CALCULATED_CONFIG_VERSION)
 STIFFNESS_UNIT = "N*m^2"  # JSONL 的 stiffness 是实测弯曲刚度 EI，而不是杨氏模量 E。
 RECTANGULAR_SECOND_MOMENT_DIVISOR = 12.0  # 矩形截面二次矩 I=h*t³/12。
-CALCULATION_BACKEND = "seagrass_drag_v0.1.0"  # 写入 checkpoint 的求解算法标识。
+CALCULATION_BACKEND = "seagrass_drag_v0.1.0"  # 写入 checkpoint 的原差分求解算法标识。
+LATENT_PHYSICS_PINN_BACKEND = "latent_physics_pinn_v1"  # PINN-seagras 潜物理神经求解器。
+LATENT_DRAG_PHYSICS_BACKEND = "latent_drag_physics_v1"  # PINN-seagras 几何精确梁+闭合求解器。
+PINN_BACKENDS = frozenset({LATENT_PHYSICS_PINN_BACKEND, LATENT_DRAG_PHYSICS_BACKEND})
+SUPPORTED_CALCULATION_BACKENDS = (
+    CALCULATION_BACKEND,
+    LATENT_PHYSICS_PINN_BACKEND,
+    LATENT_DRAG_PHYSICS_BACKEND,
+)
+PINN_SOLVER_REQUIRED_KEYS = (
+    "checkpoint_path",
+    "blade_covered_height_m",
+    "blade_spacing_m",
+    "dynamic_viscosity_pa_s",
+)
+PINN_SOLVER_KEYS = (
+    "checkpoint_path",
+    "checkpoint_sha256",
+    "blade_covered_height_m",
+    "blade_spacing_m",
+    "dynamic_viscosity_pa_s",
+)
+PINN_POSITIVE_SOLVER_KEYS = (
+    "blade_covered_height_m",
+    "blade_spacing_m",
+    "dynamic_viscosity_pa_s",
+)
 MINIMUM_SOLVER_NODES = 5  # 原差分矩阵至少需要五个节点。
 SUPPORTED_SHIELDING_TYPES = frozenset(
     {"linear", "linear_bounded", "quadratic", "cubic", "exponential", "sqrt"}
@@ -71,33 +98,50 @@ def column_angles_for_turntable(angle: float) -> tuple[float, float, float]:
 @lru_cache(maxsize=DEFAULT_FORCE_CACHE_SIZE)
 def _cached_single_drag(
     parameters: tuple[tuple[str, Any], ...], angle: float, flow_speed: float,
-    stiffness: float | None = None,
+    stiffness: float | None = None, backend: str = CALCULATION_BACKEND,
 ) -> float:
-    """以完整求解参数（含 E）、角度、流速和原始 EI 为缓存键计算整株力。
+    """以完整求解参数（含 E）、角度、流速、原始 EI 和后端标识为缓存键计算整株力。
 
     参数：parameters 是实际传给求解器的不可变键值对；angle 是归一化转盘角；
-    flow_speed 是 m/s 流速；stiffness 仅标识原始 EI，None 表示历史全局 E 模式。
+    flow_speed 是 m/s 流速；stiffness 仅标识原始 EI，None 表示历史全局 E 模式；
+    backend 指定底层单株求解器（原差分 / LatentPhysicsPINN / LatentDragPhysics）。
     返回值：整株阻力（N）。EI 不直接传入原求解器，避免改变其原始接口。
     """
 
-    # 延迟导入：历史查表 checkpoint 仍可独立读取；新版求解器位于项目内部。
-    from .seagrass_drag import NumericalOptions, predict_drag
-
-    # 四项数值设置交给 NumericalOptions，其余参数直接传原公共接口。
     values = dict(parameters)
-    options = NumericalOptions(
-        nodes=values.pop("nodes"),
-        blades_per_column=values.pop("blades_per_column"),
-        initial_angle_difference_deg=values.pop("initial_angle_difference_deg"),
-        enable_shielding=values.pop("enable_shielding"),
-    )
-    result = predict_drag(
-        **values, flow_velocity_m_s=flow_speed,
-        initial_angles_deg=column_angles_for_turntable(angle), numerical_options=options,
-    )
-    # 原程序已汇总三列全部叶片和一次圆柱力；不能额外乘三或乘每列片数。
-    # 未收敛时保留原脚本的告警与返回行为，不把它静默改成刚性或查表计算。
-    force = float(result.total_force_n)
+    angles = column_angles_for_turntable(angle)
+    if backend == CALCULATION_BACKEND:
+        # 延迟导入：历史查表 checkpoint 仍可独立读取；新版求解器位于项目内部。
+        from .seagrass_drag import NumericalOptions, predict_drag
+
+        # 四项数值设置交给 NumericalOptions，其余参数直接传原公共接口。
+        options = NumericalOptions(
+            nodes=values.pop("nodes"),
+            blades_per_column=values.pop("blades_per_column"),
+            initial_angle_difference_deg=values.pop("initial_angle_difference_deg"),
+            enable_shielding=values.pop("enable_shielding"),
+        )
+        result = predict_drag(
+            **values, flow_velocity_m_s=flow_speed,
+            initial_angles_deg=angles, numerical_options=options,
+        )
+        # 原程序已汇总三列全部叶片和一次圆柱力；不能额外乘三或乘每列片数。
+        # 未收敛时保留原脚本的告警与返回行为，不把它静默改成刚性或查表计算。
+        force = float(result.total_force_n)
+    elif backend == LATENT_PHYSICS_PINN_BACKEND:
+        from .pinn_solvers import predict_latent_physics_pinn_force
+
+        force = predict_latent_physics_pinn_force(
+            **values, flow_velocity_m_s=flow_speed, initial_angles_deg=angles,
+        )
+    elif backend == LATENT_DRAG_PHYSICS_BACKEND:
+        from .pinn_solvers import predict_latent_drag_physics_force
+
+        force = predict_latent_drag_physics_force(
+            **values, flow_velocity_m_s=flow_speed, initial_angles_deg=angles,
+        )
+    else:
+        raise ValueError(f"不支持的单株求解器 backend：{backend!r}。")
     if not math.isfinite(force) or force < 0.0:
         raise FloatingPointError("物理求解器返回的整株默认力必须为有限非负数。")
     return force
@@ -109,11 +153,13 @@ class CalculatedForceParameters:
 
     属性 values：经校验、排序的参数键值对，既用于求解也用于 checkpoint。
     属性 version：3 从逐株 EI 恢复 E；2 保留历史全局 E。
+    属性 backend：底层求解器标识（原差分或 PINN 求解器）。
     方法 single_drag_for_angle 返回 N；to_dict 返回可序列化的完整物理配置。
     """
 
     values: tuple[tuple[str, Any], ...]
     version: int = LEGACY_CALCULATED_CONFIG_VERSION
+    backend: str = CALCULATION_BACKEND
 
     def single_drag_for_angle(
         self, angle: float, flow_speed: float, stiffness: float | None = None,
@@ -130,8 +176,8 @@ class CalculatedForceParameters:
         speed = finite_number(flow_speed, "flow_speed")
         if speed < 0.0:
             raise ValueError("flow_speed 必须为非负数，单位 m/s。")
-        # 原求解器接收杨氏模量 E。适配层利用固定几何的矩形截面二次矩恢复 E，
-        # 不修改原求解器内部任何公式，也不再次乘叶片数量或列数。
+        # 求解器接收杨氏模量 E。适配层利用固定几何的矩形截面二次矩恢复 E，
+        # 不修改求解器内部任何公式，也不再次乘叶片数量或列数。
         values = dict(self.values)
         bending_stiffness = None
         if stiffness is None:
@@ -157,14 +203,17 @@ class CalculatedForceParameters:
             values["young_modulus_pa"] = young_modulus
 
         # 同时保存原始 EI 和实际 E，避免极接近的 EI 在浮点换算后碰到同一缓存键。
-        return _cached_single_drag(tuple(sorted(values.items())), normalized, speed, bending_stiffness)
+        return _cached_single_drag(
+            tuple(sorted(values.items())), normalized, speed, bending_stiffness, self.backend,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """保存参数与算法标识；不保存缓存或由参数计算出的确切力。"""
 
         values = dict(self.values)
+        solver_keys = PINN_SOLVER_KEYS if self.backend in PINN_BACKENDS else PARAMETER_GROUPS["solver"]
         grouped = {
-            group: {key: values[key] for key in keys}
+            group: {key: values[key] for key in (solver_keys if group == "solver" else keys)}
             for group, keys in PARAMETER_GROUPS.items() if group != "material"
         }
         # v3 只保存 EI 的单位。实际 EI 来自逐株数据，不能被全局 E 覆盖。
@@ -175,9 +224,24 @@ class CalculatedForceParameters:
         )
         return {
             "version": self.version, "drag_unit": "N",
-            "backend": CALCULATION_BACKEND,
+            "backend": self.backend,
             **grouped,
         }
+
+
+def _resolve_checkpoint_path(raw_path: Any) -> Path:
+    """校验并解析 PINN 权重路径；允许绝对路径或相对于仓库根目录的路径。"""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValueError("solver.checkpoint_path 必须为非空文件路径字符串。")
+    candidate = Path(raw_path).expanduser()
+    if not candidate.is_absolute() and not candidate.is_file():
+        repo_candidate = Path(__file__).resolve().parents[2] / candidate
+        if repo_candidate.is_file():
+            candidate = repo_candidate
+    resolved = candidate.resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"找不到 PINN 求解器权重文件：{resolved}")
+    return resolved
 
 
 def calculated_parameters_from_mapping(payload: Mapping[str, Any]) -> CalculatedForceParameters:
@@ -192,12 +256,17 @@ def calculated_parameters_from_mapping(payload: Mapping[str, Any]) -> Calculated
             f"计算配置顶层字段不正确：缺少={sorted(expected - set(payload))}，"
             f"额外={sorted(set(payload) - expected)}。"
         )
-    if payload["backend"] != CALCULATION_BACKEND:
-        raise ValueError(f"backend 必须为 {CALCULATION_BACKEND!r}。")
+    backend = payload["backend"]
+    if not isinstance(backend, str) or backend not in SUPPORTED_CALCULATION_BACKENDS:
+        raise ValueError(
+            f"backend 必须为 {list(SUPPORTED_CALCULATION_BACKENDS)} 之一，实际为 {backend!r}。"
+        )
 
     # 字段名标明单位；严格分组让 YAML 的拼写错误在数据加载前暴露。
     values: dict[str, Any] = {}
     for group, keys in PARAMETER_GROUPS.items():
+        if group == "solver" and backend in PINN_BACKENDS:
+            continue
         if group == "material" and version == CALCULATED_CONFIG_VERSION:
             keys = ("stiffness_unit",)
         section = payload[group]
@@ -208,6 +277,49 @@ def calculated_parameters_from_mapping(payload: Mapping[str, Any]) -> Calculated
                 raise ValueError(f"material.stiffness_unit 必须为 {STIFFNESS_UNIT!r}。")
         else:
             values.update(section)
+
+    if backend in PINN_BACKENDS:
+        from .pinn_solvers import file_sha256
+
+        solver_section = payload["solver"]
+        if not isinstance(solver_section, Mapping):
+            raise ValueError("solver 必须是参数映射。")
+        section_keys = set(solver_section)
+        missing = sorted(set(PINN_SOLVER_REQUIRED_KEYS) - section_keys)
+        extra = sorted(section_keys - set(PINN_SOLVER_KEYS))
+        if missing or extra:
+            raise ValueError(f"PINN solver 参数不正确：缺少={missing}，额外={extra}。")
+
+        resolved_ckpt = _resolve_checkpoint_path(solver_section["checkpoint_path"])
+        actual_sha = file_sha256(resolved_ckpt)
+        expected_sha = solver_section.get("checkpoint_sha256")
+        if expected_sha is not None:
+            if not isinstance(expected_sha, str) or expected_sha.strip() != actual_sha:
+                raise ValueError(
+                    f"solver.checkpoint_sha256 与权重文件实际 sha256 不一致："
+                    f"配置={expected_sha!r}，实际={actual_sha!r}。"
+                )
+
+        # 校验公共物理参数（与 seagrass_drag 共享相同的几何/流体/阻力约束）。
+        blades_count = values["blades_per_column"]
+        if isinstance(blades_count, bool) or not isinstance(blades_count, int) or blades_count < 1:
+            raise ValueError("blades_per_column 必须为至少 1 的整数。")
+        for key in set(values) - {"blades_per_column"}:
+            values[key] = finite_number(values[key], key)
+            if key in NONNEGATIVE_PARAMETERS:
+                if values[key] < 0.0:
+                    raise ValueError(f"{key} 必须为非负数。")
+            elif values[key] <= 0.0:
+                raise ValueError(f"{key} 必须为正数。")
+
+        for key in PINN_POSITIVE_SOLVER_KEYS:
+            parsed = finite_number(solver_section[key], key)
+            if parsed <= 0.0:
+                raise ValueError(f"{key} 必须为正数。")
+            values[key] = parsed
+        values["checkpoint_path"] = str(resolved_ckpt)
+        values["checkpoint_sha256"] = actual_sha
+        return CalculatedForceParameters(tuple(sorted(values.items())), int(version), backend=backend)
 
     # 计数和开关不能被浮点或字符串替代，也不能把 bool 当作整数。
     for key, minimum in INTEGER_PARAMETER_MINIMUMS.items():
@@ -233,4 +345,4 @@ def calculated_parameters_from_mapping(payload: Mapping[str, Any]) -> Calculated
             raise ValueError(f"{key} 必须为正数。")
     if not 0.0 <= values["min_shielding"] <= values["max_shielding"] <= 1.0:
         raise ValueError("遮蔽比例必须满足 0 <= min_shielding <= max_shielding <= 1。")
-    return CalculatedForceParameters(tuple(sorted(values.items())), int(version))
+    return CalculatedForceParameters(tuple(sorted(values.items())), int(version), backend=CALCULATION_BACKEND)
